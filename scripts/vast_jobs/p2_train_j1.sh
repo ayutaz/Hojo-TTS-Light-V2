@@ -35,6 +35,10 @@ done
 export TTS_AUDIO_DIFFUSION_NUM_TIME_SAMPLES="$K"
 export HOJO_TTS_HF_DIR="${HOJO_TTS_HF_DIR:-/workspace/ckpt/Hojo-TTS-Light-V2}"
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+# DataLoader のワーカーはテンソルをファイル記述子で渡す。既定の上限（1024）では
+# 「OSError: [Errno 24] Too many open files」で止まった（2026-12-16、H100・43 万発話）
+ulimit -n "$(ulimit -Hn)" 2>/dev/null || ulimit -n 65536 2>/dev/null || true
+echo "ulimit -n: $(ulimit -n)"
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
 
 # eval.hooks はリストなので --override では要素を指せない。config を読み、評価フックの

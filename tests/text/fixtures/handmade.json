@@ -1,0 +1,100 @@
+{
+  "kyou": {
+    "schema": 1,
+    "id": "kyou",
+    "text": "今日はいい天気ですね。",
+    "normalized_text": "今日はいい天気ですね。",
+    "frontend": {
+      "name": "mecari",
+      "model": "prons_pitch",
+      "release": "models-20261212",
+      "sha256": "43c1a804539430e2551fcabe7b6f5ee8f5de0052d3d44602797afbee0a3f27f3",
+      "binding": "pymecari",
+      "binding_version": "test",
+      "readings_model": "readings",
+      "readings_sha256": null
+    },
+    "tokens": [
+      {"surface": "今日", "start": 0, "end": 2, "reading": "きょう", "parts": [{"pron": "きょー", "phrase": 0, "accent": 1}]},
+      {"surface": "は", "start": 2, "end": 3, "reading": "は", "parts": [{"pron": "わ", "phrase": 0, "accent": 0}]},
+      {"surface": "いい", "start": 3, "end": 5, "reading": "いい", "parts": [{"pron": "いー", "phrase": 1, "accent": 1}]},
+      {"surface": "天気", "start": 5, "end": 7, "reading": "てんき", "parts": [{"pron": "てんき", "phrase": 2, "accent": 1}]},
+      {"surface": "です", "start": 7, "end": 9, "reading": "です", "parts": [{"pron": "です", "phrase": 2, "accent": 0}]},
+      {"surface": "ね", "start": 9, "end": 10, "reading": "ね", "parts": [{"pron": "ね", "phrase": 2, "accent": 0}]},
+      {"surface": "。", "start": 10, "end": 11, "reading": "", "parts": [{"pron": "sil-m", "special": true}]}
+    ],
+    "overrides": []
+  },
+  "hontou": {
+    "schema": 1,
+    "text": "本当に？　すごい！信じられない…。",
+    "normalized_text": "本当に? すごい!信じられない…。",
+    "frontend": {"name": "mecari", "model": "prons_pitch", "release": "models-20261212", "sha256": null, "binding": "pymecari", "binding_version": "test"},
+    "tokens": [
+      {"surface": "本当", "start": 0, "end": 2, "parts": [{"pron": "ほんとー", "phrase": 0, "accent": 0}]},
+      {"surface": "に", "start": 2, "end": 3, "parts": [{"pron": "に", "phrase": 0, "accent": 1}]},
+      {"surface": "？", "start": 3, "end": 4, "parts": [{"pron": "sil-m", "special": true}]},
+      {"surface": "すごい", "start": 5, "end": 8, "parts": [{"pron": "すごい", "phrase": 1, "accent": 2}]},
+      {"surface": "！", "start": 8, "end": 9, "parts": [{"pron": "∅", "special": true}]},
+      {"surface": "信じ", "start": 9, "end": 11, "parts": [{"pron": "しんじ", "phrase": 2, "accent": 0}]},
+      {"surface": "られ", "start": 11, "end": 13, "parts": [{"pron": "られ", "phrase": 2, "accent": 2}]},
+      {"surface": "ない", "start": 13, "end": 15, "parts": [{"pron": "ない", "phrase": 2, "accent": 0}]},
+      {"surface": "…", "start": 15, "end": 16, "parts": [{"pron": "∅", "special": true}]},
+      {"surface": "。", "start": 16, "end": 17, "parts": [{"pron": "sil-m", "special": true}]}
+    ]
+  },
+  "year": {
+    "schema": 1,
+    "text": "2026年",
+    "normalized_text": "2026年",
+    "frontend": {"name": "mecari", "model": "prons_pitch", "release": "models-20261212", "sha256": null, "binding": "pymecari", "binding_version": "test"},
+    "tokens": [
+      {"surface": "2026", "start": 0, "end": 4, "semiotic": "INTEGER", "parts": [
+        {"pron": "にせん", "phrase": 0, "accent": 2},
+        {"pron": "に", "phrase": 1, "accent": 1},
+        {"pron": "じゅー", "phrase": 1, "accent": 0},
+        {"pron": "ろく", "phrase": 2, "accent": 2}
+      ]},
+      {"surface": "年", "start": 4, "end": 5, "parts": [{"pron": "ねん", "phrase": 2, "accent": 0}]}
+    ]
+  },
+  "empty": {
+    "schema": 1,
+    "text": "",
+    "normalized_text": "",
+    "frontend": {"name": "mecari", "model": "prons_pitch", "release": "models-20261212", "sha256": null, "binding": "pymecari", "binding_version": "test"},
+    "tokens": []
+  },
+  "symbols": {
+    "schema": 1,
+    "text": "！？。、",
+    "normalized_text": "!?。、",
+    "frontend": {"name": "mecari", "model": "prons_pitch", "release": "models-20261212", "sha256": null, "binding": "pymecari", "binding_version": "test"},
+    "tokens": [
+      {"surface": "！", "start": 0, "end": 1, "parts": [{"pron": "∅", "special": true}]},
+      {"surface": "？", "start": 1, "end": 2, "parts": [{"pron": "sil-m", "special": true}]},
+      {"surface": "。", "start": 2, "end": 3, "parts": [{"pron": "sil-m", "special": true}]},
+      {"surface": "、", "start": 3, "end": 4, "parts": [{"pron": "∅", "special": true}]}
+    ]
+  },
+  "english": {
+    "schema": 1,
+    "text": "Hello world",
+    "normalized_text": "Hello world",
+    "frontend": {"name": "mecari", "model": "prons_pitch", "release": "models-20261212", "sha256": null, "binding": "pymecari", "binding_version": "test"},
+    "tokens": [
+      {"surface": "Hello", "start": 0, "end": 5, "foreign": true, "parts": [{"pron": "はろー", "phrase": 0, "accent": 0}]},
+      {"surface": "world", "start": 6, "end": 11, "foreign": true, "parts": [{"pron": "わーるど", "phrase": 0, "accent": 1}]}
+    ]
+  },
+  "unknown": {
+    "schema": 1,
+    "text": "長い言葉です",
+    "normalized_text": "長い言葉です",
+    "frontend": {"name": "mecari", "model": "prons_pitch", "release": "models-20261212", "sha256": null, "binding": "pymecari", "binding_version": "test"},
+    "tokens": [
+      {"surface": "長い言葉", "start": 0, "end": 4, "parts": [{"pron": "ながいことば", "phrase": 0, "accent": null}]},
+      {"surface": "です", "start": 4, "end": 6, "parts": [{"pron": "です", "phrase": 0, "accent": 0}]}
+    ]
+  }
+}

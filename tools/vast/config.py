@@ -27,6 +27,12 @@ DEFAULT_REMOTE_DIR = f"/workspace/{REPO_NAME}"
 DEFAULT_MIN_CUDA = 12.8
 DEFAULT_MAX_HOURS = 4.0
 DEFAULT_DISK_GB = 60.0
+# search の回線速度の下限 (Mbps)。学習データやチェックポイントの出し入れが多いので速い回線を選ぶ。
+DEFAULT_MIN_DOWN_MBPS = 1000.0
+DEFAULT_MIN_UP_MBPS = 0.0
+# リモートに入れる uv の版。pyproject の build-system (uv_build>=0.9.5,<0.10) と手元の uv に合わせる。
+# HOJO_VAST_UV_VERSION で上書き可能。
+UV_VERSION = "0.9.5"
 # Vast アカウントは別プロジェクトと共用の可能性がある。このツールは label がこの接頭辞で
 # 始まるインスタンスにしか触らない (create は必ずこの接頭辞を付ける)。
 LABEL_PREFIX = "hojo-v2"

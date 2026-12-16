@@ -3,8 +3,8 @@
 Mac から Vast.ai の GPU インスタンスを安全に借りて、学習を回し、片付けるための CLI。
 料金の調査結果は [vastai-survey.md](vastai-survey.md) を参照。
 
-- 置き場所: `tools/vast/`（標準ライブラリのみ。`vastai` CLI・`ssh`・`rsync`・`git` は `tools/vast/runner.py` の一か所から呼ぶ）
-- テスト: `uv run --with pytest pytest tests/vast -q`（外部呼び出しはすべてモック。課金は発生しない）
+- 置き場所: `tools/vast/`（標準ライブラリのみ。`vastai` CLI・`ssh`・`tar`・`rsync`・`git` は `tools/vast/runner.py` の一か所から呼ぶ）
+- テスト: `uv run --no-sync --with pytest pytest tests/vast -q`（外部呼び出しはすべてモック。tar の往復だけ手元で実際に動かす。課金は発生しない）
 
 ## 1. 安全のための決まり
 
@@ -38,17 +38,20 @@ Mac から Vast.ai の GPU インスタンスを安全に借りて、学習を�
 
 ```sh
 # 検索（認証不要）。GPU 種別ごとに安い順 64 件を取り、手元で並べ替える
+# 回線は既定で下り 1000Mbps 以上（--min-down、0 で無効）。上りは --min-up（既定 0 = 条件なし）
 python -m tools.vast search --gpu 4090 --gpu 5090 --min-vram 24 --disk 80 \
-    --hours 3 --download-gb 10 --sort total          # 並び: price / dlperf_usd / dlperf / storage / transfer / reliability / total
+    --hours 3 --download-gb 10 --sort total          # 並び: price / dlperf_usd / dlperf / storage / transfer / reliability / down / total
+python -m tools.vast search --gpu 4090 --min-down 2000 --min-up 500 --sort down   # 末尾の列 down/up は Mbps、dn$/TB は下りの転送単価
 # 見積もり（offer 指定、または単価の手入力）
 python -m tools.vast estimate --offer 61536397 --hours 3 --disk 80 --download-gb 10
 python -m tools.vast estimate --dph 0.45 --storage-cost 0.3 --hours 10 --disk 100
 # 作成: まず dry-run で中身と予算判定を確かめ、良ければ --yes
 python -m tools.vast create --offer 61536397 --exp-id exp012_fm --max-hours 4 --disk 80 [--show-onstart]
 python -m tools.vast create --offer 61536397 --exp-id exp012_fm --max-hours 4 --disk 80 --yes
-# 環境構築（apt で tmux/rsync/git、uv、git clone+checkout、uv sync か requirements、nvidia-smi と torch.cuda の確認）
+# 環境構築（apt で tmux/rsync/git、uv を 0.9.5 に固定、git clone+checkout、uv sync か requirements、nvidia-smi と torch.cuda の確認）
 python -m tools.vast setup 7778888 --commit $(git rev-parse HEAD)
-python -m tools.vast sync 7778888                    # 未 push の変更を送る（git ls-files で .gitignore を尊重）
+python -m tools.vast sync 7778888 --dry-run          # 送るファイルの一覧と合計サイズ
+python -m tools.vast sync 7778888                    # 未 push の変更を送る（git ls-files で .gitignore を尊重。tar を ssh に流す）
 # 実行（tmux。SSH が切れても続く。ログは <remote>/logs/vast/<session>.log、終了コードは .exit）
 python -m tools.vast run 7778888 --session exp012 -- python -u train.py --config cfg/exp012.yaml
 python -m tools.vast run 7778888 --session ckpt -- bash tools/vast/remote/ckpt_sync.sh --revision exp012
@@ -56,7 +59,7 @@ python -m tools.vast logs 7778888 --session exp012 -n 100 -f
 python -m tools.vast status 7778888                  # GPU 使用率・VRAM・経過時間・費用・ウォッチドッグ残り時間
 python -m tools.vast extend 7778888 --hours 2 --yes  # 上限の延長（予算判定つき）
 # 回収と片付け
-python -m tools.vast pull 7778888 --path checkpoints --path logs/vast   # 既定の保存先 ~/hojo-vast-runs/<exp_id>/
+python -m tools.vast pull 7778888 --path checkpoints --path logs/vast   # 既定の保存先 ~/hojo-vast-runs/<exp_id>/（--dry-run は大きさとファイル数だけ）
 python -m tools.vast destroy 7778888                 # 確認で "destroy 7778888" と入力
 # 台帳
 python -m tools.vast ledger                          # 実験別・累計・残予算
@@ -66,6 +69,18 @@ python -m tools.vast ledger add --exp-id misc --usd 1.2 --note "volume"
 ```
 
 `-v` を付けると実行する外部コマンドを（伏せ字にして）表示する。リモートの作業ディレクトリは `--remote-dir`（既定 `/workspace/Hojo-TTS-Light-V2`）。
+
+### 転送（sync / pull）が tar を使う理由
+
+Vast の SSH は接続のたびに `Welcome to vast.ai. If authentication fails...` と `Have fun!` を標準出力に出す。rsync はこれで通信が壊れ、`client_loop: send disconnect: Broken pipe` / `rsync error: unexpected end of file`（exit 255）で失敗する（2026-12-16 実機で再現）。そこで既定は tar にした。
+
+- `sync`: `git ls-files -z --cached --others --exclude-standard` のうち作業ツリーにあるファイル（消したもの・ディレクトリは除く）を、手元で `COPYFILE_DISABLE=1 tar -czf - --no-xattrs --null -T <一覧>` にして ssh の標準入力に流し、リモートで `mkdir -p <dir> && tar -xzf - --no-same-owner -C <dir>`。macOS の拡張属性や `._*` は入らない。リモートで消えたファイルは消さない（上書きと追加だけ）。
+- `pull`: リモートで目印の行（`HOJO_TAR_<乱数>`）を出してから `tar -czf - [--exclude=...] <path>` を出す。手元は目印より前（案内文）を捨てて `tar -xzf -` で展開する（`tools/vast/runner.py` の `stream` / `copy_stream`）。リモートにパスが無いときは何も送らず失敗として表示する。
+- `--method rsync` で rsync も使える（試験用）。その場合はリモートに `~/.hushlogin` を作り、ssh に `-o LogLevel=ERROR` を付ける。案内文がこれで消えるかは未確認。
+
+### uv の版
+
+pyproject の `build-system.requires = ["uv_build>=0.9.5,<0.10"]` に対し、イメージや最新の uv（0.13.16 など）だと版が合わない警告が出る。`setup` は手元と同じ uv 0.9.5 を `~/.local/bin` に入れて（`https://astral.sh/uv/0.9.5/install.sh`、版が違うときだけ）、PATH の先頭に置く。`run` の tmux セッションも `~/.local/bin` を PATH の先頭にする。版は `HOJO_VAST_UV_VERSION` で変えられる（`tools/vast/config.py` の `UV_VERSION`）。
 
 ## 4. 費用台帳 `docs/costs/ledger.jsonl`
 

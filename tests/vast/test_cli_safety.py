@@ -225,3 +225,47 @@ def test_search_uses_public_api_without_key(ctx, fake, capsys):
     assert len(fake.urls) == 2 and all("bundles" in u for u in fake.urls)
     assert [c for c in fake.calls if c[0] == "vastai"] == []
     assert "111" in capsys.readouterr().out
+
+
+def _queries(fake):
+    import json
+    import urllib.parse
+
+    return [json.loads(urllib.parse.unquote(u.split("?q=", 1)[1])) for u in fake.urls]
+
+
+def test_search_bandwidth_defaults_and_options(ctx, fake, capsys):
+    set_offer(fake, offer_raw(id=111, inet_down=2000, inet_up=900))
+    assert main(["search", "--gpu", "4090"], ctx=ctx) == 0
+    (q,) = _queries(fake)
+    assert q["inet_down"] == {"gte": 1000} and "inet_up" not in q  # 既定: 下り 1000Mbps 以上
+    out = capsys.readouterr().out
+    assert "down" in out and "dn$/TB" in out and "2000" in out
+
+    fake.urls.clear()
+    assert main(["search", "--gpu", "4090", "--min-down", "0", "--min-up", "500"], ctx=ctx) == 0
+    (q,) = _queries(fake)
+    assert "inet_down" not in q and q["inet_up"] == {"gte": 500}
+
+
+def test_search_filters_slow_offers_locally_and_sorts_by_down(ctx, fake, capsys):
+    fake.http["bundles"] = {
+        "offers": [
+            offer_raw(id=1, inet_down=1500),
+            offer_raw(id=2, inet_down=300),  # サーバが条件を無視しても手元で落とす
+            offer_raw(id=3, inet_down=8000),
+        ]
+    }
+    assert main(["search", "--gpu", "4090", "--sort", "down", "--json"], ctx=ctx) == 0
+    import json
+
+    rows = json.loads(capsys.readouterr().out)
+    assert [r["id"] for r in rows] == [3, 1]
+    assert rows[0]["inet_down"] == 8000 and rows[0]["inet_up"] == 900
+
+
+def test_create_dry_run_shows_bandwidth(ctx, fake, capsys):
+    set_offer(fake, offer_raw(id=111, inet_down=2345.6, inet_up=876.5))
+    assert main(["create", "--offer", "111", "--exp-id", "exp1"], ctx=ctx) == 0
+    out = capsys.readouterr().out
+    assert "down 2346 Mbps" in out and "up 876 Mbps" in out

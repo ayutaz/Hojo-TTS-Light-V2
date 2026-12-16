@@ -10,6 +10,7 @@ from tools.vast.offers import (
     build_public_query,
     build_query,
     filter_offers,
+    format_table,
     parse_offer,
     sort_offers,
 )
@@ -25,6 +26,7 @@ def _offers():
                 dlperf=100,
                 storage_cost=0.50,
                 inet_down_cost=0.02,
+                inet_down=800,
             )
         ),
         parse_offer(
@@ -35,6 +37,7 @@ def _offers():
                 dlperf=200,
                 storage_cost=0.10,
                 inet_down_cost=0.0,
+                inet_down=5000,
             )
         ),
         parse_offer(
@@ -70,6 +73,7 @@ def test_parse_offer_without_dph_base():
         ("dlperf", [2, 1, 3]),
         ("storage", [2, 3, 1]),
         ("transfer", [2, 1, 3]),
+        ("down", [2, 3, 1]),  # 5000, 2000, 800 Mbps
     ],
 )
 def test_sort_offers(key, expected):
@@ -134,3 +138,47 @@ def test_estimate_breakdown():
     assert e.storage == pytest.approx(0.3 * 72 / 720 * 12)
     assert e.transfer == pytest.approx(1.0 + 1.0)
     assert e.total_with_margin == pytest.approx(e.total * 1.1)
+
+
+# ---------------------------------------------------------------- 回線速度
+
+
+def test_parse_offer_reads_bandwidth():
+    o = parse_offer(offer_raw(inet_down=1234.5, inet_up=678.9))
+    assert o.inet_down == pytest.approx(1234.5) and o.inet_up == pytest.approx(678.9)
+    o0 = parse_offer({k: v for k, v in offer_raw().items() if k not in ("inet_down", "inet_up")})
+    assert o0.inet_down == 0.0 and o0.inet_up == 0.0
+
+
+def test_public_query_bandwidth_conditions():
+    spec = SearchSpec(gpu_names=["RTX 4090"], min_inet_down_mbps=1000, min_inet_up_mbps=500)
+    pq = build_public_query(spec, storage_gb=80)
+    assert pq["inet_down"] == {"gte": 1000} and pq["inet_up"] == {"gte": 500}
+    assert "inet_down>=1000" in build_query(spec) and "inet_up>=500" in build_query(spec)
+    pq0 = build_public_query(SearchSpec(gpu_names=["RTX 4090"]), storage_gb=80)
+    assert "inet_down" not in pq0 and "inet_up" not in pq0
+
+
+def test_filter_offers_rechecks_bandwidth():
+    spec = SearchSpec(
+        gpu_names=["RTX 4090"], min_cuda=None, min_inet_down_mbps=1000, min_inet_up_mbps=500
+    )
+    offers = [
+        parse_offer(offer_raw(id=1, inet_down=2000, inet_up=900)),
+        parse_offer(offer_raw(id=2, inet_down=999, inet_up=900)),
+        parse_offer(offer_raw(id=3, inet_down=2000, inet_up=100)),
+    ]
+    assert [o.id for o in filter_offers(offers, spec)] == [1]
+
+
+def test_format_table_shows_bandwidth_and_tb_price():
+    o = parse_offer(offer_raw(id=7, inet_down=2345, inet_up=876, inet_down_cost=0.0125))
+    head, row = format_table([o]).splitlines()
+    # 既存の列の位置は変えず、末尾に足す
+    assert head.split()[:12] == [
+        "id", "gpu", "n", "VRAM", "$/h", "st$/GB/mo", "dn$/GB", "up$/GB", "DLPerf", "DLP/$", "rel", "loc",
+    ]  # fmt: skip
+    assert head.split()[-3:] == ["down", "up", "dn$/TB"]
+    assert row.split()[-3:] == ["2345", "876", "12.50"]
+    head_u = format_table([o], Usage(hours=1, disk_gb=10)).splitlines()[0]
+    assert head_u.split()[-4:] == ["est$", "down", "up", "dn$/TB"]

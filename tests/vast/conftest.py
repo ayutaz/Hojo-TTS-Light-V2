@@ -30,6 +30,8 @@ def offer_raw(**kw):
         "storage_cost": 0.30,
         "inet_down_cost": 0.01,
         "inet_up_cost": 0.02,
+        "inet_down": 2000.0,
+        "inet_up": 900.0,
         "dlperf": 120.0,
         "reliability2": 0.995,
         "disk_space": 200.0,

@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shlex
+import secrets as _rand
 import sys
 import tempfile
 import time
@@ -44,13 +44,17 @@ from tools.vast.ssh import (
     check_name,
     clean_repo_url,
     hf_token_script,
+    hushlogin_script,
     logs_script,
+    pull_size_script,
     rsync_pull_argv,
     rsync_push_argv,
     run_script,
     setup_script,
     ssh_script_argv,
     status_script,
+    tar_pull_argvs,
+    tar_push_argvs,
     target_from_instance,
 )
 from tools.vast.vastapi import VastCLI, VastError
@@ -160,6 +164,8 @@ def cmd_search(ctx: Ctx, args: argparse.Namespace) -> int:
         max_dph=args.max_price,
         verified=not args.unverified,
         min_cuda=args.min_cuda if args.min_cuda > 0 else None,
+        min_inet_down_mbps=args.min_down if args.min_down > 0 else None,
+        min_inet_up_mbps=args.min_up if args.min_up > 0 else None,
     )
     # 公開 API は 1 回 64 件で打ち切られるので、GPU 名ごとに安い順で取って合わせる
     raw: list[dict[str, Any]] = []
@@ -178,6 +184,9 @@ def cmd_search(ctx: Ctx, args: argparse.Namespace) -> int:
         return 0
     out(
         f"公開 API (認証不要) で検索: {len(raw)} 件取得 (GPU 種別ごとに安い順 64 件まで), storage={args.disk:g}GB 込みの $/h, 並び: {args.sort}"
+    )
+    out(
+        f"回線: down>={args.min_down:g} up>={args.min_up:g} Mbps (down/up 列は Mbps, dn$/TB は下りの転送単価)"
     )
     out(format_table(offers, usage))
     if not offers:
@@ -228,6 +237,7 @@ def cmd_create(ctx: Ctx, args: argparse.Namespace) -> int:
     out(
         f"料金       : ${o.dph_total:.3f}/h (計算 ${o.dph_base:.3f}/h), ストレージ ${o.storage_gb_month:.3f}/GB/月, 転送 受信${o.inet_down_gb:.4f} 送信${o.inet_up_gb:.4f}/GB"
     )
+    out(f"回線       : down {o.inet_down:.0f} Mbps / up {o.inet_up:.0f} Mbps")
     out(f"label      : {label}")
     out(f"image/disk : {args.image} / {args.disk:g}GB")
     out(f"watchdog   : {args.max_hours:g}h 経過で {args.on_timeout} (onstart {len(onstart)} 文字)")
@@ -298,7 +308,13 @@ def cmd_setup(ctx: Ctx, args: argparse.Namespace) -> int:
             or None
         )
         out(f"--commit 未指定のため手元の HEAD を使います: {commit} (push 済みであること)")
-    script = setup_script(_remote_dir(args), repo_url, commit, install_deps=not args.no_deps)
+    script = setup_script(
+        _remote_dir(args),
+        repo_url,
+        commit,
+        install_deps=not args.no_deps,
+        uv_version=os.environ.get("HOJO_VAST_UV_VERSION") or None,
+    )
     if args.print_script:
         out(script)
         return 0
@@ -315,47 +331,93 @@ def cmd_setup(ctx: Ctx, args: argparse.Namespace) -> int:
     return 0 if "SETUP_OK" in text else 1
 
 
-def cmd_sync(ctx: Ctx, args: argparse.Namespace) -> int:
-    _, t = _target(ctx, args)
-    files = ctx.runner.run(
+def _human(n: float) -> str:
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if n < 1024 or unit == "GiB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n:.1f} GiB"
+
+
+def _sync_files(ctx: Ctx, excludes: list[str]) -> tuple[list[str], list[int]]:
+    """git ls-files (追跡中 + .gitignore に無い未追跡) のうち、作業ツリーにあるファイルと大きさ。"""
+    root = config.REPO_ROOT
+    listed = ctx.runner.run(
         [
             "git",
             "-C",
-            str(config.REPO_ROOT),
+            str(root),
             "ls-files",
+            "-z",
             "--cached",
             "--others",
             "--exclude-standard",
         ]
-    ).stdout.splitlines()
-    files = [
-        f
-        for f in files
-        if f and not any(f.startswith(x.rstrip("/") + "/") or f == x for x in args.exclude)
-    ]
+    ).stdout.split("\0")
+    files: list[str] = []
+    sizes: list[int] = []
+    for f in dict.fromkeys(listed):  # 重複 (未マージ等) を除き順序は保つ
+        if not f or any(f.startswith(x.rstrip("/") + "/") or f == x for x in excludes):
+            continue
+        p = root / f
+        if not p.is_symlink() and (not p.exists() or p.is_dir()):
+            continue  # 作業ツリーで消したファイル・サブモジュール等は送らない
+        files.append(f)
+        sizes.append(p.lstat().st_size)
+    return files, sizes
+
+
+def cmd_sync(ctx: Ctx, args: argparse.Namespace) -> int:
+    _, t = _target(ctx, args)
+    files, sizes = _sync_files(ctx, args.exclude)
+    out(
+        f"{len(files)} ファイルを同期 (.gitignore 準拠, git ls-files) -> {t.login}:{_remote_dir(args)}"
+    )
+    if args.dry_run:
+        for f, n in zip(files, sizes, strict=True):
+            out(f"{n:>12}  {f}")
+        out(
+            f"合計 {len(files)} ファイル {_human(sum(sizes))} (dry-run: 送っていません, {args.method})"
+        )
+        return 0
     ctx.settings.state_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(
-        "w", dir=ctx.settings.state_dir, suffix=".files", delete=False
+        "wb", dir=ctx.settings.state_dir, suffix=".files", delete=False
     ) as fh:
-        fh.write("\n".join(files) + "\n")
+        if args.method == "tar":
+            fh.write(b"".join(f.encode() + b"\0" for f in files))
+        else:
+            fh.write(("\n".join(files) + "\n").encode())
         list_path = Path(fh.name)
     try:
-        argv = rsync_push_argv(
-            t,
-            ctx.known_hosts,
-            ctx.settings.ssh_key,
-            config.REPO_ROOT,
-            list_path,
-            _remote_dir(args),
-            args.dry_run,
-        )
-        out(
-            f"{len(files)} ファイルを同期 (.gitignore 準拠, git ls-files) -> {t.login}:{_remote_dir(args)}"
-        )
-        _ssh_script(ctx, t, f"mkdir -p {shlex.quote(_remote_dir(args))}\n")
-        ctx.runner.run(argv, capture=False, timeout=3600)
+        if args.method == "tar":
+            # tar.gz を ssh の標準入力に流し、リモートで展開する (Vast の案内文が出ても壊れない)
+            src, dst = tar_push_argvs(
+                t,
+                ctx.known_hosts,
+                ctx.settings.ssh_key,
+                config.REPO_ROOT,
+                list_path,
+                _remote_dir(args),
+            )
+            ctx.runner.stream(src, dst, timeout=3600)
+        else:
+            # rsync は案内文で壊れることがある。~/.hushlogin と LogLevel=ERROR で消えるか試す用
+            _ssh_script(ctx, t, hushlogin_script(_remote_dir(args)))
+            argv = rsync_push_argv(
+                t,
+                ctx.known_hosts,
+                ctx.settings.ssh_key,
+                config.REPO_ROOT,
+                list_path,
+                _remote_dir(args),
+                False,
+                quiet=True,
+            )
+            ctx.runner.run(argv, capture=False, timeout=3600)
     finally:
         list_path.unlink(missing_ok=True)
+    out(f"送信しました: 合計 {_human(sum(sizes))}")
     return 0
 
 
@@ -405,20 +467,41 @@ def cmd_pull(ctx: Ctx, args: argparse.Namespace) -> int:
     ok: list[str] = []
     for rel in args.path or ["logs/vast", "outputs", "checkpoints"]:
         sub = dest_root / Path(rel).parent
-        sub.mkdir(parents=True, exist_ok=True)
-        argv = rsync_pull_argv(
-            t,
-            ctx.known_hosts,
-            ctx.settings.ssh_key,
-            _remote_dir(args),
-            rel,
-            sub,
-            args.exclude,
-            args.dry_run,
-        )
         out(f"pull {rel} -> {sub}")
+        if args.dry_run and args.method == "tar":
+            out(_ssh_script(ctx, t, pull_size_script(_remote_dir(args), rel), check=False).strip())
+            ok.append(rel)
+            continue
+        sub.mkdir(parents=True, exist_ok=True)
         try:
-            ctx.runner.run(argv, capture=False, timeout=6 * 3600)
+            if args.method == "tar":
+                # リモートで tar.gz を作って標準出力へ。目印の行より前 (Vast の案内文) は捨てる
+                marker = f"HOJO_TAR_{_rand.token_hex(8)}"
+                src, dst = tar_pull_argvs(
+                    t,
+                    ctx.known_hosts,
+                    ctx.settings.ssh_key,
+                    _remote_dir(args),
+                    rel,
+                    dest_root.resolve(),
+                    args.exclude,
+                    marker,
+                )
+                ctx.runner.stream(src, dst, strip_until=marker.encode(), timeout=6 * 3600)
+            else:
+                _ssh_script(ctx, t, hushlogin_script(_remote_dir(args)))
+                argv = rsync_pull_argv(
+                    t,
+                    ctx.known_hosts,
+                    ctx.settings.ssh_key,
+                    _remote_dir(args),
+                    rel,
+                    sub,
+                    args.exclude,
+                    args.dry_run,
+                    quiet=True,
+                )
+                ctx.runner.run(argv, capture=False, timeout=6 * 3600)
             ok.append(rel)
         except CommandError as e:
             err(f"  失敗 (存在しないパスかも): {e.returncode}")
@@ -687,6 +770,18 @@ def build_parser() -> argparse.ArgumentParser:
         default=config.DEFAULT_MIN_CUDA,
         help="ホストの対応 CUDA 下限 (0 で無効)",
     )
+    sp.add_argument(
+        "--min-down",
+        type=float,
+        default=config.DEFAULT_MIN_DOWN_MBPS,
+        help=f"下り回線の下限 Mbps (既定 {config.DEFAULT_MIN_DOWN_MBPS:g}, 0 で無効)",
+    )
+    sp.add_argument(
+        "--min-up",
+        type=float,
+        default=config.DEFAULT_MIN_UP_MBPS,
+        help=f"上り回線の下限 Mbps (既定 {config.DEFAULT_MIN_UP_MBPS:g} = 無効)",
+    )
     sp.add_argument("--sort", choices=sorted(SORT_KEYS), default="price")
     sp.add_argument(
         "--hours", type=float, default=0.0, help="指定すると est$ 列 (この時間の総額) を出す"
@@ -754,9 +849,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sp.set_defaults(func=cmd_setup)
 
-    sp = inst_cmd("sync", "rsync でコード同期 (.gitignore 準拠)")
+    sp = inst_cmd("sync", "コード同期 (.gitignore 準拠。既定は tar を ssh に流す)")
     sp.add_argument("--exclude", action="append", default=[], help="除外する相対パス (複数可)")
-    sp.add_argument("--dry-run", action="store_true")
+    sp.add_argument(
+        "--dry-run", action="store_true", help="送るファイルの一覧と合計サイズを出すだけ"
+    )
+    sp.add_argument(
+        "--method",
+        choices=["tar", "rsync"],
+        default="tar",
+        help="tar (既定) / rsync (Vast の案内文で壊れることがある。~/.hushlogin と LogLevel=ERROR を試す)",
+    )
     sp.set_defaults(func=cmd_sync)
 
     sp = inst_cmd("run", "tmux セッション内でコマンド実行 (ログは logs/vast/<session>.log)")
@@ -775,7 +878,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--no-ssh", action="store_true", help="Vast API の情報だけ")
     sp.set_defaults(func=cmd_status)
 
-    sp = inst_cmd("pull", "結果・チェックポイントを rsync で取得")
+    sp = inst_cmd("pull", "結果・チェックポイントを取得 (既定は tar を ssh から受ける)")
     sp.add_argument(
         "--path",
         action="append",
@@ -783,7 +886,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sp.add_argument("--dest", help="既定 ~/hojo-vast-runs/<exp_id>")
     sp.add_argument("--exclude", action="append", default=[])
-    sp.add_argument("--dry-run", action="store_true")
+    sp.add_argument(
+        "--dry-run", action="store_true", help="リモートの大きさとファイル数を出すだけ (tar)"
+    )
+    sp.add_argument(
+        "--method",
+        choices=["tar", "rsync"],
+        default="tar",
+        help="tar (既定) / rsync (Vast の案内文で壊れることがある)",
+    )
     sp.set_defaults(func=cmd_pull)
 
     for name, fn, h in (

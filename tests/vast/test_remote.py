@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 from conftest import NOW, ROOT, instance_raw
 
+from tools.vast import config
 from tools.vast.ledger import summarize
 from tools.vast.onstart import build_onstart, extend_command
 from tools.vast.redact import assert_no_secret_in_argv
@@ -169,3 +170,33 @@ def test_uploader_main_without_token(monkeypatch, tmp_path):
     m = _load_uploader()
     monkeypatch.delenv("HF_TOKEN", raising=False)
     assert m.main(["--repo", "u/r", "--folder", str(tmp_path)]) == m.EXIT_NO_TOKEN
+
+
+# ---------------------------------------------------------------- uv の版固定
+
+
+def test_setup_pins_uv_version():
+    s = setup_script("/workspace/r", None, None)
+    _bash_syntax_ok(s)
+    assert f"https://astral.sh/uv/{config.UV_VERSION}/install.sh" in s
+    assert config.UV_VERSION.startswith("0.9.")  # pyproject の uv_build>=0.9.5,<0.10 に合わせる
+    s2 = setup_script("/workspace/r", None, None, uv_version="0.9.7")
+    assert "UV_WANT=0.9.7" in s2
+    with pytest.raises(ValueError):
+        setup_script("/workspace/r", None, None, uv_version="latest; rm -rf /")
+
+
+def test_run_script_prefers_pinned_uv():
+    s = run_script("/workspace/r", "exp1", "uv run python x.py")
+    assert 'export PATH="$HOME/.local/bin:$PATH"' in s
+
+
+def test_setup_print_script_uses_env_uv_version(ctx, fake, monkeypatch, capsys):
+    from conftest import set_instance
+
+    from tools.vast.cli import main
+
+    monkeypatch.setenv("HOJO_VAST_UV_VERSION", "0.9.6")
+    set_instance(fake, instance_raw(500))
+    assert main(["setup", "500", "--no-clone", "--print-script"], ctx=ctx) == 0
+    assert "UV_WANT=0.9.6" in capsys.readouterr().out

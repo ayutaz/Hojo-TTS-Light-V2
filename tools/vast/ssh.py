@@ -1,6 +1,8 @@
-"""SSH / rsync のコマンド組み立てとリモートで動かすスクリプト。
+"""SSH / tar / rsync のコマンド組み立てとリモートで動かすスクリプト。
 
 リモートスクリプトは `ssh ... bash -s` の標準入力で渡す (引用の事故を避け、ps に残さない)。
+Vast の SSH は接続のたびに案内文 ("Welcome to vast.ai ... Have fun!") を標準出力に出し、rsync の
+通信を壊す (2026-12-16 実機で exit 255)。そのため sync / pull は既定で tar を ssh の標準入出力に流す。
 """
 
 from __future__ import annotations
@@ -13,10 +15,12 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
+from tools.vast import config
 from tools.vast.redact import contains_secret
 
 _SAFE_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 _SAFE_PATH = re.compile(r"^[A-Za-z0-9_./-]+$")
+_UV_VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 
 
 @dataclass(frozen=True)
@@ -49,7 +53,9 @@ def target_from_instance(inst: dict[str, Any], prefer_direct: bool = True) -> Ta
     return Target(str(host), int(port))
 
 
-def ssh_base(t: Target, known_hosts: Path, key: str | None = None) -> list[str]:
+def ssh_base(
+    t: Target, known_hosts: Path, key: str | None = None, quiet: bool = False
+) -> list[str]:
     argv = [
         "ssh",
         "-p",
@@ -67,6 +73,8 @@ def ssh_base(t: Target, known_hosts: Path, key: str | None = None) -> list[str]:
         "-o",
         "BatchMode=yes",
     ]
+    if quiet:
+        argv += ["-o", "LogLevel=ERROR"]
     if key:
         argv += ["-i", key, "-o", "IdentitiesOnly=yes"]
     return argv
@@ -76,8 +84,8 @@ def ssh_script_argv(t: Target, known_hosts: Path, key: str | None = None) -> lis
     return [*ssh_base(t, known_hosts, key), t.login, "bash", "-s"]
 
 
-def rsync_e(t: Target, known_hosts: Path, key: str | None = None) -> str:
-    return shlex.join(ssh_base(t, known_hosts, key))
+def rsync_e(t: Target, known_hosts: Path, key: str | None = None, quiet: bool = False) -> str:
+    return shlex.join(ssh_base(t, known_hosts, key, quiet))
 
 
 def check_name(name: str) -> str:
@@ -110,17 +118,30 @@ def clean_repo_url(url: str) -> str:
 
 
 def setup_script(
-    remote_dir: str, repo_url: str | None, commit: str | None, install_deps: bool = True
+    remote_dir: str,
+    repo_url: str | None,
+    commit: str | None,
+    install_deps: bool = True,
+    uv_version: str | None = None,
 ) -> str:
+    """uv は手元と同じ版に固定する (pyproject の build-system が uv_build>=0.9.5,<0.10 のため)。"""
     q = shlex.quote
+    uv_want = uv_version or config.UV_VERSION
+    if not _UV_VERSION.match(uv_want):
+        raise ValueError(f"uv の版の形式が不正です: {uv_want!r}")
     lines = [
         "set -euo pipefail",
         "export DEBIAN_FRONTEND=noninteractive",
         "need=''; for c in tmux rsync git curl; do command -v $c >/dev/null || need=\"$need $c\"; done",
         'if [ -n "$need" ]; then (apt-get update -qq && apt-get install -y -qq $need >/dev/null) || echo "WARN: apt install failed:$need"; fi',
         "export PATH=$HOME/.local/bin:$PATH",
-        "command -v uv >/dev/null || curl -LsSf https://astral.sh/uv/install.sh | sh",
+        f"UV_WANT={uv_want}",
+        'if [ "$(uv --version 2>/dev/null | cut -d\' \' -f2)" != "$UV_WANT" ]; then',
+        f'  curl -LsSf https://astral.sh/uv/{uv_want}/install.sh | env UV_NO_MODIFY_PATH=1 sh || echo "WARN: uv $UV_WANT install failed"',
+        "fi",
         "export PATH=$HOME/.local/bin:$PATH",
+        "hash -r",
+        'echo "uv: $(command -v uv) $(uv --version)"',
         f"DIR={q(remote_dir)}",
         'mkdir -p "$(dirname "$DIR")"',
     ]
@@ -184,6 +205,7 @@ def run_script(remote_dir: str, session: str, command: str) -> str:
     body = "\n".join(
         [
             f"cd {q(remote_dir)}",
+            'export PATH="$HOME/.local/bin:$PATH"',
             "[ -f /root/.hojo/env ] && . /root/.hojo/env",
             "[ -f /root/.hojo/secrets.env ] && . /root/.hojo/secrets.env",
             "[ -f .venv/bin/activate ] && . .venv/bin/activate",
@@ -252,6 +274,92 @@ def status_script(remote_dir: str) -> str:
     )
 
 
+# ---- tar 転送 (既定) ----
+
+
+def tar_push_src_argv(src_root: Path, list_file: Path) -> list[str]:
+    """手元で、NUL 区切りの一覧のファイルを tar.gz にして標準出力へ。macOS の拡張属性と ._ ファイルは入れない。"""
+    return [
+        "env",
+        "COPYFILE_DISABLE=1",
+        "tar",
+        "-czf",
+        "-",
+        "--no-xattrs",
+        "-C",
+        str(src_root),
+        "--null",
+        "-T",
+        str(list_file),
+    ]
+
+
+def tar_push_remote_cmd(remote_dir: str) -> str:
+    """リモートで標準入力の tar.gz を展開するコマンド (手元のユーザー ID を持ち込まない)。"""
+    d = shlex.quote(remote_dir)
+    return f"mkdir -p {d} && tar -xzf - --no-same-owner -C {d}"
+
+
+def tar_pull_remote_cmd(remote_dir: str, rel: str, excludes: list[str], marker: str) -> str:
+    """リモートで <remote_dir>/<rel> を tar.gz にして標準出力へ。直前に目印の行を出す (案内文と区別するため)。"""
+    rel = check_rel_path(rel)
+    check_name(marker)
+    q = shlex.quote
+    ex = "".join(f" {q('--exclude=' + e)}" for e in excludes)
+    return (
+        f"cd {q(remote_dir)} && test -e {q(rel)} || "
+        f"{{ echo {q('no such path: ' + rel)} >&2; exit 3; }}; "
+        f"printf '%s\\n' {marker}; exec tar -czf -{ex} {q(rel)}"
+    )
+
+
+def tar_push_argvs(
+    t: Target, known_hosts: Path, key: str | None, src_root: Path, list_file: Path, remote_dir: str
+) -> tuple[list[str], list[str]]:
+    return (
+        tar_push_src_argv(src_root, list_file),
+        [*ssh_base(t, known_hosts, key), t.login, tar_push_remote_cmd(remote_dir)],
+    )
+
+
+def tar_pull_argvs(
+    t: Target,
+    known_hosts: Path,
+    key: str | None,
+    remote_dir: str,
+    rel: str,
+    dest_root: Path,
+    excludes: list[str],
+    marker: str,
+) -> tuple[list[str], list[str]]:
+    return (
+        [
+            *ssh_base(t, known_hosts, key),
+            t.login,
+            tar_pull_remote_cmd(remote_dir, rel, excludes, marker),
+        ],
+        ["tar", "-xzf", "-", "-C", str(dest_root)],
+    )
+
+
+def pull_size_script(remote_dir: str, rel: str) -> str:
+    """pull --dry-run 用: 取得するパスの大きさとファイル数を出す。"""
+    rel = check_rel_path(rel)
+    q = shlex.quote
+    return (
+        f"cd {q(remote_dir)} || exit 1\n"
+        f'if [ -e {q(rel)} ]; then echo "{rel}: $(du -sh {q(rel)} | cut -f1), '
+        f'$(find {q(rel)} -type f | wc -l) files"; else echo {q(rel + ": (なし)")}; fi\n'
+    )
+
+
+# ---- rsync (任意。Vast の案内文で壊れることがある) ----
+
+
+def hushlogin_script(remote_dir: str) -> str:
+    return f"touch ~/.hushlogin\nmkdir -p {shlex.quote(remote_dir)}\n"
+
+
 def rsync_push_argv(
     t: Target,
     known_hosts: Path,
@@ -260,6 +368,7 @@ def rsync_push_argv(
     files_from: Path,
     remote_dir: str,
     dry_run: bool,
+    quiet: bool = False,
 ) -> list[str]:
     argv = [
         "rsync",
@@ -267,7 +376,7 @@ def rsync_push_argv(
         "--partial",
         f"--files-from={files_from}",
         "-e",
-        rsync_e(t, known_hosts, key),
+        rsync_e(t, known_hosts, key, quiet),
     ]
     if dry_run:
         argv.append("-n")
@@ -284,9 +393,10 @@ def rsync_pull_argv(
     dest: Path,
     excludes: list[str],
     dry_run: bool,
+    quiet: bool = False,
 ) -> list[str]:
     rel = check_rel_path(rel)
-    argv = ["rsync", "-az", "--partial", "-e", rsync_e(t, known_hosts, key)]
+    argv = ["rsync", "-az", "--partial", "-e", rsync_e(t, known_hosts, key, quiet)]
     for ex in excludes:
         argv.append(f"--exclude={ex}")
     if dry_run:

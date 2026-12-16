@@ -9,7 +9,7 @@ import sys
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import IO, Protocol
 
 from tools.vast.redact import assert_no_secret_in_argv, redact
 
@@ -50,6 +50,53 @@ class Runner(Protocol):
         """認証不要の公開 API 用 GET。Authorization ヘッダは付けない。"""
         ...
 
+    def stream(
+        self,
+        src: list[str],
+        dst: list[str],
+        *,
+        strip_until: bytes | None = None,
+        check: bool = True,
+        timeout: float | None = None,
+    ) -> Result:
+        """`src | dst` を実行する。strip_until があれば src の出力のうち、その目印の行までを捨てる。"""
+        ...
+
+
+_MAX_PREAMBLE = 64 * 1024
+
+
+def copy_stream(
+    src: IO[bytes], dst: IO[bytes], strip_until: bytes | None = None, chunk: int = 1 << 20
+) -> int:
+    """src を dst へ写す。strip_until があれば `<目印>\n` までを捨てる (Vast の SSH の案内文対策)。
+
+    目印が出ないまま終わる、または 64KiB を超えても出ないときは ValueError。写したバイト数を返す。
+    """
+    total = 0
+    buf = b""
+    pending = strip_until is not None
+    mark = (strip_until or b"") + b"\n"
+    while True:
+        data = src.read(chunk)
+        if not data:
+            break
+        if pending:
+            buf += data
+            i = buf.find(mark)
+            if i < 0:
+                if len(buf) > _MAX_PREAMBLE:
+                    raise ValueError("リモートの出力に開始の目印がありません (案内文が長すぎる?)")
+                continue
+            data, buf, pending = buf[i + len(mark) :], b"", False
+            if not data:
+                continue
+        dst.write(data)
+        total += len(data)
+    if pending:
+        raise ValueError("リモートの出力に開始の目印がありません (リモート側が失敗した?)")
+    return total
+
 
 @dataclass
 class SubprocessRunner:
@@ -85,6 +132,58 @@ class SubprocessRunner:
             raise CommandError(argv, cp.returncode, res.stderr or res.stdout)
         return res
 
+    def stream(
+        self,
+        src: list[str],
+        dst: list[str],
+        *,
+        strip_until: bytes | None = None,
+        check: bool = True,
+        timeout: float | None = None,
+    ) -> Result:
+        assert_no_secret_in_argv(src)
+        assert_no_secret_in_argv(dst)
+        if self.verbose:
+            print(f"$ {redact(fmt_argv(src))} | {redact(fmt_argv(dst))}", file=sys.stderr)
+        try:
+            p1 = subprocess.Popen(src, stdout=subprocess.PIPE)
+        except FileNotFoundError as e:
+            raise CommandError(src, 127, f"コマンドが見つかりません: {src[0]}") from e
+        try:
+            p2 = subprocess.Popen(dst, stdin=subprocess.PIPE)
+        except FileNotFoundError as e:
+            p1.kill()
+            p1.wait()
+            raise CommandError(dst, 127, f"コマンドが見つかりません: {dst[0]}") from e
+        assert p1.stdout is not None and p2.stdin is not None
+        problem = ""
+        try:
+            copy_stream(p1.stdout, p2.stdin, strip_until)
+        except ValueError as e:
+            problem = str(e)
+        except BrokenPipeError:
+            problem = "受け側が途中で終了しました"
+        finally:
+            try:
+                p2.stdin.close()
+            except BrokenPipeError:
+                pass
+            if problem:
+                p1.kill()
+        try:
+            rc2 = p2.wait(timeout=timeout)
+            rc1 = p1.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            p1.kill()
+            p2.kill()
+            raise CommandError(src + ["|"] + dst, 124, "タイムアウト") from None
+        if problem and rc1 == 0:
+            rc1 = 1
+        rc = next((r for r in (rc1, rc2) if r != 0), 0)
+        if check and rc != 0:
+            raise CommandError(src + ["|"] + dst, rc, problem)
+        return Result(rc, "", problem)
+
     def get_json(self, url: str, *, timeout: float = 30.0) -> object:
         if self.verbose:
             print(f"GET {redact(url[:200])}", file=sys.stderr)
@@ -109,6 +208,26 @@ class FakeRunner:
     inputs: list[str | None] = field(default_factory=list)
     http: dict[str, object] = field(default_factory=dict)  # URL の部分文字列 -> JSON
     urls: list[str] = field(default_factory=list)
+    streams: list[tuple[list[str], list[str], bytes | None]] = field(default_factory=list)
+
+    def stream(
+        self,
+        src: list[str],
+        dst: list[str],
+        *,
+        strip_until: bytes | None = None,
+        check: bool = True,
+        timeout: float | None = None,
+    ) -> Result:
+        assert_no_secret_in_argv(src)
+        assert_no_secret_in_argv(dst)
+        self.streams.append((list(src), list(dst), strip_until))
+        for prefix, res in self.responses:
+            if _contains_seq(src, prefix) or _contains_seq(dst, prefix):
+                if check and res.returncode != 0:
+                    raise CommandError(src + ["|"] + dst, res.returncode, res.stderr)
+                return res
+        return Result(0, "", "")
 
     def get_json(self, url: str, *, timeout: float = 30.0) -> object:
         self.urls.append(url)

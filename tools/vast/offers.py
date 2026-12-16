@@ -20,6 +20,7 @@ class SearchSpec:
     verified: bool = True
     min_cuda: float | None = None
     min_inet_down_mbps: float | None = None
+    min_inet_up_mbps: float | None = None
 
 
 def build_query(spec: SearchSpec) -> str:
@@ -42,6 +43,8 @@ def build_query(spec: SearchSpec) -> str:
         parts.append(f"cuda_vers>={spec.min_cuda:g}")
     if spec.min_inet_down_mbps is not None:
         parts.append(f"inet_down>={spec.min_inet_down_mbps:g}")
+    if spec.min_inet_up_mbps is not None:
+        parts.append(f"inet_up>={spec.min_inet_up_mbps:g}")
     return " ".join(parts)
 
 
@@ -73,6 +76,8 @@ def build_public_query(
         q["cuda_max_good"] = {"gte": spec.min_cuda}
     if spec.min_inet_down_mbps is not None:
         q["inet_down"] = {"gte": spec.min_inet_down_mbps}
+    if spec.min_inet_up_mbps is not None:
+        q["inet_up"] = {"gte": spec.min_inet_up_mbps}
     return q
 
 
@@ -93,6 +98,8 @@ class Offer:
     geolocation: str
     cuda: float
     machine_id: int | None
+    inet_down: float = 0.0  # 回線速度 Mbps (公開 API の inet_down)
+    inet_up: float = 0.0
 
     @property
     def prices(self) -> Prices:
@@ -141,6 +148,8 @@ def parse_offer(raw: dict[str, Any], storage_gb: float | None = None) -> Offer:
         geolocation=str(raw.get("geolocation") or ""),
         cuda=_f(raw, "cuda_max_good"),
         machine_id=raw.get("machine_id"),
+        inet_down=_f(raw, "inet_down"),
+        inet_up=_f(raw, "inet_up"),
     )
 
 
@@ -152,6 +161,7 @@ SORT_KEYS: dict[str, tuple[Callable[[Offer, Usage | None], float], bool]] = {
     "storage": (lambda o, u: o.storage_gb_month, False),
     "transfer": (lambda o, u: o.inet_down_gb + o.inet_up_gb, False),
     "reliability": (lambda o, u: o.reliability, True),
+    "down": (lambda o, u: o.inet_down, True),
     "total": (lambda o, u: o.estimate(u).total if u else o.dph_total, False),
 }
 
@@ -173,6 +183,10 @@ def filter_offers(offers: list[Offer], spec: SearchSpec) -> list[Offer]:
             continue
         if spec.min_cuda is not None and o.cuda + 1e-9 < spec.min_cuda:
             continue
+        if spec.min_inet_down_mbps is not None and o.inet_down < spec.min_inet_down_mbps:
+            continue
+        if spec.min_inet_up_mbps is not None and o.inet_up < spec.min_inet_up_mbps:
+            continue
         out.append(o)
     return out
 
@@ -186,9 +200,11 @@ def sort_offers(offers: list[Offer], key: str = "price", usage: Usage | None = N
 
 
 def format_table(offers: list[Offer], usage: Usage | None = None) -> str:
+    """既存の列の位置は変えず、回線速度 (down/up Mbps) と下りの転送単価 ($/TB, 1TB=1000GB) は末尾に足す。"""
     head = f"{'id':>10} {'gpu':<12} {'n':>2} {'VRAM':>5} {'$/h':>7} {'st$/GB/mo':>9} {'dn$/GB':>7} {'up$/GB':>7} {'DLPerf':>7} {'DLP/$':>7} {'rel':>6} {'loc':<14}"
     if usage:
         head += f" {'est$':>8}"
+    head += f" {'down':>6} {'up':>6} {'dn$/TB':>7}"
     lines = [head]
     for o in offers:
         line = (
@@ -198,5 +214,6 @@ def format_table(offers: list[Offer], usage: Usage | None = None) -> str:
         )
         if usage:
             line += f" {o.estimate(usage).total:>8.2f}"
+        line += f" {o.inet_down:>6.0f} {o.inet_up:>6.0f} {o.inet_down_gb * 1000:>7.2f}"
         lines.append(line)
     return "\n".join(lines)

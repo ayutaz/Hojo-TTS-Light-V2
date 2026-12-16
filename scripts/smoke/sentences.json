@@ -1,0 +1,17 @@
+[
+  {"id": "en1", "lang": "en", "script": "en", "text": "The next train leaves at 7:45 from platform two."},
+  {"id": "en2", "lang": "en", "script": "en", "text": "Lions hunt their prey with sprints, whereas wolves take advantage of their stamina."},
+  {"id": "en3", "lang": "en", "script": "en", "text": "Please remember to bring your umbrella, because it might rain this afternoon."},
+  {"id": "zh1", "lang": "zh", "script": "zh", "text": "下一班列车将在七点四十五分从二号站台出发。"},
+  {"id": "zh2", "lang": "zh", "script": "zh", "text": "今天天气很好，我们一起去公园散步吧。"},
+  {"id": "zh3", "lang": "zh", "script": "zh", "text": "他在东京车站换乘新干线，前往大阪。"},
+  {"id": "ja_mix1", "lang": "ja", "script": "mixed", "group": 1, "text": "次の電車は七時四十五分に二番線から発車します。"},
+  {"id": "ja_mix2", "lang": "ja", "script": "mixed", "group": 2, "text": "今日はとても良い天気なので、公園を散歩しましょう。"},
+  {"id": "ja_mix3", "lang": "ja", "script": "mixed", "group": 3, "text": "東京駅で新幹線に乗り換えて、大阪へ向かいます。"},
+  {"id": "ja_hira1", "lang": "ja", "script": "hiragana", "group": 1, "text": "つぎのでんしゃは、しちじよんじゅうごふんに、にばんせんからはっしゃします。"},
+  {"id": "ja_hira2", "lang": "ja", "script": "hiragana", "group": 2, "text": "きょうはとてもよいてんきなので、こうえんをさんぽしましょう。"},
+  {"id": "ja_hira3", "lang": "ja", "script": "hiragana", "group": 3, "text": "とうきょうえきでしんかんせんにのりかえて、おおさかへむかいます。"},
+  {"id": "ja_kata1", "lang": "ja", "script": "katakana", "group": 1, "text": "ツギノデンシャハ、シチジヨンジュウゴフンニ、ニバンセンカラハッシャシマス。"},
+  {"id": "ja_kata2", "lang": "ja", "script": "katakana", "group": 2, "text": "キョウハトテモヨイテンキナノデ、コウエンヲサンポシマショウ。"},
+  {"id": "ja_kata3", "lang": "ja", "script": "katakana", "group": 3, "text": "トウキョウエキデシンカンセンニノリカエテ、オオサカヘムカイマス。"}
+]

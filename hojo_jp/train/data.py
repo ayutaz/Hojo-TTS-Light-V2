@@ -12,11 +12,14 @@ from torch.utils.data import DataLoader, Dataset, Sampler
 
 @runtime_checkable
 class ResumableBatchSampler(Protocol):
-    """Yields lists of dataset indices. The order must be a pure function of the epoch."""
+    """Yields lists of dataset keys (indices, or e.g. ``(index, epoch)`` tuples).
+
+    The order must be a pure function of the epoch.
+    """
 
     def set_epoch(self, epoch: int) -> None: ...
 
-    def __iter__(self) -> Iterator[list[int]]: ...
+    def __iter__(self) -> Iterator[list[Any]]: ...
 
     def __len__(self) -> int: ...
 
@@ -82,12 +85,12 @@ class TrainData:
     batch_sampler_factory: Callable[..., ResumableBatchSampler] | None = None
 
 
-class _SkipSampler(Sampler[list[int]]):
+class _SkipSampler(Sampler[list[Any]]):
     def __init__(self, inner: ResumableBatchSampler, start: int) -> None:
         self.inner = inner
         self.start = start
 
-    def __iter__(self) -> Iterator[list[int]]:
+    def __iter__(self) -> Iterator[list[Any]]:
         for i, batch in enumerate(self.inner):
             if i >= self.start:
                 yield batch

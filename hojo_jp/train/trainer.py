@@ -435,6 +435,7 @@ class Trainer:
         metrics["nonfinite_total"] = self.nonfinite_total
         metrics["nonfinite_consecutive"] = self.nonfinite_consecutive
         metrics["step_time_s"] = dt
+        metrics["steps_per_s"] = 1.0 / dt if dt > 0 else 0.0
         metrics["samples_per_s"] = n_samples * self.dist.world_size / dt if dt > 0 else 0.0
         metrics["samples_seen"] = self.samples_seen
         metrics["epoch"] = self.loader.epoch

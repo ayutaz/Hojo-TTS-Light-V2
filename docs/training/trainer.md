@@ -150,3 +150,31 @@ def hook(ctx: EvalContext) -> Mapping[str, float] | None: ...
 ## 9. 依存
 
 新しい依存は追加していない。`cattrs` は core の依存、`PyYAML` は transformers / lightning の推移的な依存として入っている。TensorBoard を使うなら `tensorboard` を足す（今はディスクの空きが少ないので入れていない）。
+
+## 10. Hojo の J1 学習（loss・モデル・事前計算データの統合）
+
+- 設定: `configs/train/j1_smoke.yaml`（1,000 step、4090 想定）、`configs/train/j1_base.yaml`（30k step の雛形）
+- 実行: `python -m hojo_jp.train --config configs/train/j1_smoke.yaml --override data.kwargs.data_dir=<pipeline の出力> run.output_dir=<出力先>`
+
+| ファイル | 役割 |
+|---|---|
+| `losses.py` | `FlowMatchingStopLoss`（probe の移植。`total, fm, stop, truncated_rows`）。DiT の条件を `cfg_strength=0, dt=0` に固定し、DiT は autocast の外の fp32 で計算する。packed batch に `target_frames` があれば、切れた行の stop を外す |
+| `model_builder.py` | `build_online_tts_model`。推論と同じ経路（`configure_hf_env` → `_construct_model` → `maybe_wrap_online_tts_model`）で CPU に作る。`tokenizer_extension: true` で 43 字を足したパッケージ（`export_extended_hf_package`、`related` 初期化）を作ってキャッシュし、そこから作る。`vae_to_lm`・`vae_input_norm`・`lm_speaker_linear`・`stop_predictor` は fp32 に固定する |
+| `packing.py` | 事前計算 latent から公式 `_compile_batch` と同じ prompt を組む（`test_packing_matches_official_compile_batch` で一致を確認。max_seq_len で切れる場合も含む） |
+| `datasets.py` | `build_train_data`。shard-v1（latents・speaker）＋ manifest。下の決まりで batch を作る |
+
+**モデルの forward。** `enable_packed_forward(model)` は、インスタンスの `forward` を「packed batch なら `_forward_multimodal_batch`」に差し替える。パラメータ名は変わらない（`HojoTrainForward` のような `inner.` が付かない）ので、凍結ルールと ckpt のキーは公式のまま。`hojo_jp.export` でそのまま書き出せる。DDP でもこの forward を通るので、勾配は同期する。
+
+**データの決まり。**
+
+- 入力は前処理パイプラインの出力（`latents/ speaker/ manifest/ text/ splits/`）。完了マーカーがある shard だけを読み、`text/` の `analysis` と `splits/assignments.jsonl` の `split`・`voice_cluster_id` を `utterance_id` で結ぶ。まとめた 1 本の JSONL（`manifest` ＋ `latents_dir` ＋ `speaker_dir`）も読める。
+- `latents/meta.json` の `vae_checkpoint_sha256` が Hojo の VAE（パッケージの `cuda/audio_vae/model.safetensors` の sha256）と違えば、`VaeMismatchError` で止める。
+- テキストは `render_tagged(Analysis.from_dict(analysis), style)`。解析を表記にするだけなので、Mecari は要らない。解析が無く、`text_rendered` と `frontend_id` を持つ行はそれを使う。frontend 識別子は `batch["meta"]["frontend_id"]` に入る。
+- 参照は、同じ `voice_cluster_id` の別の発話。`(seed, epoch, index)` で毎 epoch 引き直すので、再開しても同じになる（R-012）。相手がいない発話は既定で除く（`ref_fallback: drop`）。話者埋め込みは参照発話のもの（公式と同じ）。
+- 末尾に、VAE の無音 mu を `pad_silence_frames` 個足す（`silence_latent: auto` は、2 秒の 0 信号を VAE で encode した定常部の平均。一度計算して `~/.cache/hojo_jp` に保存する）。stop は無音の後に付く。
+- `max_target_frames` を超える発話は除く（切らない）。参照は `max_ref_frames` まで切り、さらに `max_seq_len` に収まるように短くする。
+- batch は長さでまとめる（`LengthBucketBatchSampler`）。並びは (seed, epoch) だけで決まる。
+
+**ログ。** `steps_per_s`（追加）、`peak_mem_mb`（VRAM）、`moved_ratio/<group>`、`loss/{fm,stop,truncated_rows}`。
+
+**テスト。** `pytest tests/train -m "not slow"` は CPU だけで、実重みは使わない。小さな shard-v1 を作り、datasets → collate → loss → 2 step → 保存 → 再開（中断しなかった場合と loss の列が一致）まで確かめる。`-m slow` は実重みを使う。CPU で作ったモデルで、probe の loss と bitwise で一致すること、1 step の勾配が有限であること、`$HOJO_TINY_SHARD`（`scripts/train_probe/make_tiny_shard.py` の出力）が読めることを確かめる。

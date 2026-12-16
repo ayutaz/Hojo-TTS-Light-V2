@@ -1,0 +1,111 @@
+# J1 smoke: 1,000 steps of full continual training on precomputed latents (RTX 4090 24GB).
+#   python -m hojo_jp.train --config configs/train/j1_smoke.yaml \
+#       --override data.kwargs.data_dir=/workspace/data/j1 run.output_dir=/workspace/runs/j1_smoke
+# Mac check (tiny shard, 20 steps):
+#   python -m hojo_jp.train --config configs/train/j1_smoke.yaml --override \
+#       data.kwargs.data_dir=$SCRATCH/tiny_shard run.max_steps=20 data.batch_size=4 \
+#       data.num_workers=0 precision.mode=fp32 run.output_dir=$SCRATCH/runs/j1_mac
+# Loss: FM (cfg_strength=0, dt=0) + stop CE, DiT in fp32 outside autocast
+# (docs/research/train-step-feasibility.md). Everything but the VAE / ECAPA is trained.
+device: auto
+
+run:
+  output_dir: outputs/train/j1_smoke
+  seed: 1234
+  max_steps: 1000
+  log_every: 10
+
+model:
+  target: hojo_jp.train.model_builder:build_online_tts_model
+  kwargs:
+    hf_dir: null                 # null: $HOJO_TTS_HF_DIR or the pinned HF revision
+    tokenizer_extension: true    # 43 kana, vocab 16428 (ADR-003); cached package
+    init_strategy: related
+    max_seq_len: 2048
+    dtype: fp32
+
+loss:
+  target: hojo_jp.train.losses:FlowMatchingStopLoss
+  kwargs: {cfg_strength: 0.0, dt: 0.0, drop_truncated_stop: true}
+
+data:
+  target: hojo_jp.train.datasets:build_train_data
+  kwargs:
+    data_dir: /workspace/data/j1   # pipeline output (latents/ speaker/ manifest/ text/ splits/)
+    hf_dir: null                   # must resolve to the same package as model.kwargs
+    tokenizer_extension: true
+    init_strategy: related
+    style: D                       # ADR-002
+    split: train
+    max_seq_len: 2048
+    min_target_frames: 13          # ~1 s
+    max_target_frames: 300         # 24 s incl. silence; longer utterances are dropped, not cut
+    max_ref_frames: 125            # 10 s of reference latents
+    pad_silence_frames: 6          # 0.48 s of VAE silence mu; stop after the silence
+    silence_latent: auto
+    ref_fallback: drop             # utterances without another one in their voice cluster
+    bucket_size_multiplier: 50
+    seed: 1234
+  batch_size: 16                 # 4090 candidates: 16 (safe) / 24 / 32 -- check peak_mem_mb
+  num_workers: 4
+  drop_last: true
+
+optim:
+  lr: 3.0e-5
+  betas: [0.9, 0.95]
+  eps: 1.0e-8
+  weight_decay: 0.01
+  grad_clip: 1.0
+  grad_accum_steps: 1
+
+scheduler:
+  name: cosine
+  warmup_steps: 100              # required: no warmup -> stop loss x3 on the first step
+  min_lr_ratio: 0.1
+
+params:
+  default_trainable: true
+  rules:
+    # The VAE is listed as lm.wav_encoder.* (shared with the LM wrapper); audio_head is unused.
+    - match: ["lm.wav_encoder.*", "wav_encoder.*", "speaker_encoder.*", "audio_head.*"]
+      trainable: false
+      note: frozen VAE / ECAPA (latents and embeddings are precomputed) and the unused head
+    - match: ["re:.*norm.*", "re:.*\\.bias"]
+      weight_decay: 0.0
+  eval_modules: ["wav_encoder", "lm.wav_encoder", "speaker_encoder"]
+
+precision:
+  mode: bf16                     # LM in bf16 autocast; DiT runs in fp32 outside autocast
+  master_dtype: fp32             # ADR-004
+  model_dtype: keep
+
+nonfinite:
+  max_consecutive: 10
+
+update_guard:
+  min_moved_ratio: 0.5
+  patience: 3
+  action: stop
+
+checkpoint:
+  every: 500
+  keep_last: 2
+  model_state: trainable
+  resume: auto
+
+log:
+  tensorboard: false
+  wandb: false
+  module_stats_every: 50
+  module_groups:
+    text_embedding: ["lm.model.embed_tokens.*"]
+    lm_layers: ["lm.model.layers.*", "lm.model.norm.*"]
+    audio_in: ["vae_to_lm.*", "vae_input_norm.*"]
+    lm_speaker_linear: ["lm_speaker_linear.*"]
+    dit: ["audio_diffusion_head.*"]
+    stop_head: ["stop_predictor.*"]
+
+eval:
+  every: 0
+  at_end: false
+  hooks: []

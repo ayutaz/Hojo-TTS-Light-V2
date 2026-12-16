@@ -100,6 +100,29 @@ def _synthesize(
     return wav, wall, first if first is not None else wall
 
 
+#: ``synth.last_metrics`` keys copied into the row (stop reason of the AR loop, chunking).
+SYNTH_INFO_KEYS: tuple[str, ...] = ("stop_reason", "frames", "n_chunks", "chunk_stop_fail")
+
+
+def _synth_info(synth: Any) -> dict[str, Any]:
+    """停止理由など、合成器が ``last_metrics`` に残した情報（無ければ空）。
+
+    ``stop_reason`` が ``stop_at_*`` でない行は停止ヘッドで止まらなかった（学習中の評価の
+    ``stop_fail_rate`` と同じ定義。分割合成では、止まらなかった塊があればその理由）。
+    """
+    info = getattr(synth, "last_metrics", None)
+    if not isinstance(info, dict):
+        return {}
+    out: dict[str, Any] = {}
+    for key in SYNTH_INFO_KEYS:
+        if key in info and info[key] is not None:
+            value = info[key]
+            out["synth_frames" if key == "frames" else key] = (
+                str(value) if key == "stop_reason" else int(value)
+            )
+    return out
+
+
 def _audio_path(cfg: EvalConfig, item: EvalItem, out_dir: Path) -> Path | None:
     if cfg.mode == "real":
         return cfg.resolve(item.target_audio)
@@ -154,7 +177,10 @@ def run_evaluation(
     *,
     asrs: dict[str, ASRBackend] | None = None,
     log: Log | None = print,
+    synth: Any = None,
 ) -> dict[str, Any]:
+    """Run one evaluation. ``asrs`` / ``synth`` reuse already-loaded models (``synth`` is
+    used only with ``mode: synth``; ``synth.spec`` / ``synth.options`` are then ignored)."""
     say: Log = log or (lambda _msg: None)
     try:
         eval_set = load_eval_set(cfg.eval_set, expected_sha256=cfg.eval_set_sha256)
@@ -178,8 +204,9 @@ def run_evaluation(
     synth_cfg = cfg.synth or {}
     max_dur = cfg.metrics.get("max_duration_s", synth_cfg.get("max_duration_s"))
 
-    synth: Any = None
-    if cfg.mode == "synth":
+    if cfg.mode != "synth":
+        synth = None
+    elif synth is None:
         from .synth import load_synthesizer
 
         synth = load_synthesizer(str(synth_cfg["spec"]), synth_cfg.get("options") or {})
@@ -216,6 +243,7 @@ def run_evaluation(
                 row["synth_wall_s"] = wall
                 row["synth_first_audio_s"] = first
                 row["synth_rtf"] = wall / duration_s(wav, sr) if wav.size else None
+                row.update(_synth_info(synth))
             else:
                 if path is None or not path.exists():
                     raise FileNotFoundError(f"audio not found: {path}")

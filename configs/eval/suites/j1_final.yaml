@@ -1,0 +1,88 @@
+# J1 の最終評価一式（H100 側）。手順: docs/evaluation/j1-final.md
+#   python -m hojo_jp.eval.final run --config configs/eval/suites/j1_final.yaml --out <結果ディレクトリ>
+# 文字列の $VAR は実行時の環境変数で展開する（scripts/vast_jobs/p4_j1_final_eval.sh が既定値を入れる）。
+# 未定義の変数が残ると止まる。
+seed: 42
+reference_audio: $REF            # 読み CER・英中で全文に共通の参照音声（学習中の評価と同じつくよみちゃん）
+data_dir: $DATA_DIR              # 学習データ（merge の出力）。zero-shot の評価セットをここから作る
+reading_converter: pyopenjtalk_cutetts
+
+systems:
+  j1:
+    package: $PKG
+    description: J1（K=4、120k step、708h）を公開形式に書き出したもの
+    frontend: mecari-prons_pitch-D-r1+69a896db13fa
+    reading_chunks: [40, 0]      # 読み CER は 40 字分割（主）と分割なし（学習中の評価との対応）
+  base_ext:
+    package: $BASE_PKG
+    description: 学習前（公開重み + 拡張 tokenizer。新しい仮名の行は related 初期化）
+    frontend: mecari-prons_pitch-D-r1+69a896db13fa
+  public:
+    package: $PUB_PKG
+    description: 学習前の公開重み（HojoAI/Hojo-TTS-Light-V2 そのまま）
+    frontend: none
+    speed_texts: [en, ja_D]
+
+# 合成: 公式の CUDA 経路（infer.py と同じ StreamingEngine、bf16 LM、1 step）。
+# max_audio_seconds 20 は学習中の評価（ReadingCerEvalHook）と同じ。上限の実際の値は
+# 2 × _estimate_max_frames（utils/infer_qwtts_rvq.py）。
+synth:
+  spec: hojo_torch
+  options:
+    device: cuda
+    backend: engine
+    diffusion_steps: 1
+    stop_threshold: 0.3
+    max_audio_seconds: 20.0
+    max_decode_length: 750
+  chunk: {clause_end: none, text_format: auto}
+
+asr:
+  ja: {backend: hf_whisper, model: kotoba-whisper-v2.0, device: cuda, max_new_tokens: 128}
+
+# SIM の話者モデル（モデル自身の ECAPA とは別のもの）。docs/evaluation/j1-final.md の 3 節。
+# 主: WavLM-base-plus-sv（HF、transformers だけで動く）。wavlm_ecapa（Seed-TTS-eval と同じ
+# WavLM-large + ECAPA）は UniSpeech の checkout と wavlm_large_finetune.pth があるときだけ。
+sim:
+  - {name: wavlm_xvector, label: wavlm_sv, model_id: microsoft/wavlm-base-plus-sv, device: cuda}
+  - {name: wavlm_ecapa, label: wavlm_ecapa, optional: true, unispeech_dir: $SIM_UNISPEECH_DIR, checkpoint: $SIM_WAVLM_ECAPA_CKPT, device: cuda}
+
+tasks:
+  # 速さ: 公式 infer.py --perf_log を 1 文 1 プロセス（EXP-001 と同じ）。先に回す（他のモデルを載せる前）。
+  speed_cuda:
+    systems: [j1, base_ext, public]
+    eval_set: data/eval/hojo_ja_cat_v1_D.json
+    per_category: 2              # 6 カテゴリ × 2 = 12 文（D 案入力）
+    texts: [ja_D, en]
+    en_texts:                    # EXP-001 の英語 3 文（scripts/smoke/sentences.json）
+      - The next train leaves at 7:45 from platform two.
+      - Lions hunt their prey with sprints, whereas wolves take advantage of their stamina.
+      - Please remember to bring your umbrella, because it might rain this afternoon.
+
+  # 読み CER: hojo_ja_cat_v1 の 120 文、D 案入力。system ごとの reading_chunks が優先。
+  reading:
+    systems: [j1, base_ext]
+    eval_set: data/eval/hojo_ja_cat_v1_D.json
+    chunk_max_chars: [40]
+
+  # 未学習話者・実文: FLEURS ja の test（話者 ID が無いので ECAPA のクラスタで疑似話者）。
+  zeroshot_fleurs:
+    systems: [j1, base_ext]
+    source: fleurs_ja
+    chunk_max_chars: 40
+    gt: true
+    select: {split: test, max_items: 300, max_per_speaker: 8, speaker_mode: embedding, cluster_threshold: 0.75, min_ref_s: 2.0, max_ref_s: 12.0, max_target_s: 20.0}
+
+  # 演技音声の未学習話者: gol の held-out ゲーム（merge の split test 側。話者 = gol/<game>/<hash>）。
+  zeroshot_gol:
+    systems: [j1, base_ext]
+    source: gol
+    chunk_max_chars: 40
+    gt: true
+    select: {split: test, max_items: 300, max_per_speaker: 4, speaker_mode: speaker_id, min_ref_s: 2.0, max_ref_s: 10.0, max_target_s: 15.0}
+
+  # 英語・中国語の維持（EXP-022）: 学習前の公開重みと J1 で同じ文。
+  en_zh:
+    systems: [public, j1]
+    langs: [en, zh]
+    asr_device: cuda

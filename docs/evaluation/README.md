@@ -26,6 +26,8 @@
 
 出力は `output_dir/report.json` と `report.md`。`meta` に実験 ID、git の commit と dirty、システム名・チェックポイント・**入力 frontend**（必須。無いと設定の読み込みで止まる）、設定全体、評価セットの名前・版・content_sha256、ASR の全設定、読みの変換器、パッケージの版、ホストを残す。
 
+J1 の最終モデルの評価一式（読み・未学習話者 zero-shot と SIM・英中の維持・CUDA と ONNX の速さ）は [j1-final.md](j1-final.md)（`python -m hojo_jp.eval.final`）。
+
 ## 2. 指標の定義
 
 | 列 | 定義 | CuteTTS-jp との関係 |

@@ -6,7 +6,7 @@
 - Git Commit Hash: 学習 `9793ca6` 時点のコード、評価 `6fbe204`（評価一式）
 - 評価したパッケージ: `/workspace/export/j1_prod_step120000`（`scripts/vast_jobs/p2_j1_finish.sh` で書き出し。base から補ったのは凍結スカラー `speech_bias_factor`・`speech_scaling_factor` のみ）
 - 比較相手: base_ext（公開重み + 拡張 tokenizer）、public（公開重みそのもの）
-- GPU: H100 SXM（instance 66223651）。Mac の ONNX CPU は未計測（パッケージを Mac に送ってから `scripts/j1_final_eval_mac.sh`）。
+- GPU: H100 SXM（instance 66223651）、Mac: M4 Max（ONNX CPU、ORT 4 スレッド、`scripts/j1_final_eval_mac.sh`）
 - 費用: J1 学習・評価を含む H100 約 7 時間で約 $17（概算、台帳 `p2j1`）
 - 結果ディレクトリ（リポジトリ外）: H100 `/workspace/eval/j1_final_j1_prod_step120000`、`/workspace/runs/j1_prod/final/`
 
@@ -15,7 +15,7 @@
 1. **日本語の読みは学習できた。** つくよみちゃん参照・40 字分割で読み CER 5.5%（学習前 83.1%）。normal 3.0%、number 0.0%。120 文中 112 文で改善、悪化 1 文。
 2. **未学習話者への汎化が弱い。** FLEURS 話者を参照にすると停止の失敗 75.9%、読み CER 29.7%。同じ文でも参照をつくよみちゃんにすると 15.2%・9.4% に下がる（5 節）。VAE 再構成のせいではない。参照音声の声質・収録条件に対して停止が壊れる。
 3. **英語と中国語の能力を失った**（WER 0% → 99%、CER 1% → 102%）。日本語だけで学習したため。英中の replay（J2、docs/datasets/replay-en-zh.md）で対処する。
-4. 速さは学習前と同じ（H100 で RTF 0.11、初回音声 8ms）。
+4. 速さは学習前と同じ（H100 で RTF 0.11・初回音声 8ms、Mac CPU の ONNX で RTF 0.17・初回音声 72ms）。計画の CPU 目標（RTF 1.0 以下）を満たす。
 
 ## 1. 読み CER（hojo_ja_cat_v1、120 文、D 案入力、参照 = つくよみちゃん）
 
@@ -63,7 +63,10 @@ j1 − base_ext（対応あり、40 字）: 差 −77.7pt [−82.6, −72.5]、�
 | CUDA `infer.py`（H100） | base_ext | D 案 12 文 | 0.107 | 0.119 | 7.6 ms | 8.3 ms | 12.4 ms | 1/12 |
 | CUDA `infer.py`（H100） | public | 英 3 文 | 0.115 | 0.122 | 7.9 ms | 11.2 ms | 13.6 ms | 0/3 |
 | CUDA `infer.py`（H100） | j1 | 英 3 文 | 0.107 | 0.109 | 7.6 ms | 7.7 ms | 12.5 ms | 2/3 |
-| CPU `onnx/infer.py`（Mac） | j1 | D 案 12 文 | 未計測 | | | | | |
+| CPU `onnx/infer.py`（Mac） | j1 | D 案 12 文 | 0.171 | 0.184 | 71.8 ms | 109.9 ms | 384 ms | 1/12 |
+| CPU `onnx/infer.py`（Mac） | public | D 案 12 文 | 0.167 | 0.212 | 72.3 ms | 113.4 ms | 382 ms | 0/12 |
+| CPU `onnx/infer.py`（Mac） | j1 | 英 1 文 | 0.162 | | 65.6 ms | | 384 ms | 1/1 |
+| CPU `onnx/infer.py`（Mac） | public | 英 1 文 | 0.172 | | 65.2 ms | | 381 ms | 0/1 |
 | 参考: EXP-001（4090、公開重み） | public | 英中日 15 文 | 0.0554 | | 7.8 ms | | | 0/15 |
 | 参考: EXP-000（Mac、公開重み） | public | 30 文 | 0.176（平均） | 0.191 | 66.0 ms | 73.5 ms | 336 ms（平均） | |
 
@@ -96,4 +99,3 @@ FLEURS の 158 文で、参照音声だけを入れ替えた（j1、40 字分割
 1. 停止の頑健化: Stop-Aware GROW（docs/training/rl.md、J1 から実施中）で、学習データの多様な参照に対する停止を直接強化する。そのあと FLEURS の zero-shot を測り直す。
 2. 参照の多様化: 学習時に参照音声へ帯域制限（16kHz 相当）・雑音・残響を加える。読み上げの多話者データ（CV の追加、ReazonSpeech）を増やす。
 3. 英中の replay（J2）: 英中を各 7.5%（時間）混ぜて J1 から 30k step。
-4. Mac の ONNX CPU の速さを測る（`scripts/j1_final_eval_mac.sh`）。

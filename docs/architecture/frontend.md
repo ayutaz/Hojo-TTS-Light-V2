@@ -224,7 +224,26 @@ PYMECARI_CACHE_DIR=/root/.cache/pymecari uv run pytest tests/text -q   # skip �
 - `NativeLibraryError` → ビルドせずに git checkout を入れた、他 OS の wheel を入れた、`PYMECARI_NATIVE_LIB` が別の版を指している、のどれか。
 - `ModelNotFoundError` / `ModelIntegrityError` → オフラインでキャッシュに無いか、コピーが途中で切れた。`pymecari.download_model("prons_pitch", force=True)`。
 
-## 9. 未解決
+## 9. Mac で解析して結果だけを GPU へ送る（`hojo_jp.text.batch`）
+
+Linux で pymecari をビルドできない間（clang 16 以上が要る）は、Mac で解析し、結果の JSONL だけを GPU インスタンスへ送る。テキストだけなので小さい（CuteTTS-jp 28.7 万行で約 0.98 GB、音声は扱わない）。
+
+```bash
+export PYMECARI_CACHE_DIR=<モデルのキャッシュ> PYMECARI_OFFLINE=1
+.venv/bin/python -m hojo_jp.text.batch jsonl <manifest.jsonl> <out.jsonl> \
+    --id-field utterance_id --text-field text_raw --compare-field text_normalized --readings
+.venv/bin/python -m hojo_jp.text.batch eval-set eval_sets/hojo_ja_cat_v1/hojo_ja_cat_v1.json \
+    data/eval/hojo_ja_cat_v1_D.json --style D        # C 案は --style C
+```
+
+- 出力の 1 行は前処理パイプラインの `text/shard-*.jsonl`（`hojo_jp/data/pipeline/writer.py`）と同じ列 `utterance_id, text_raw, reading, analysis` に、`style, text_rendered, frontend_id` を足したもの。`reading` はパイプラインと同じ `reading_from_analysis_dict`。入力の別の列（`--compare-field`）が原文と違えば `source_diff` に入れる。
+- 学習側（`hojo_jp/train/datasets.py`）での読み方: (1) パイプライン出力の `<data_dir>/text/shard-*.jsonl` として置く（manifest と `utterance_id` で結合。`analysis` から `render_tagged` し直すので同じ文字列・同じ `frontend_id` になる）、(2) manifest の行に列を足した 1 ファイル（`analysis` があればそれを、無ければ `text_rendered` + `frontend_id` を使う）。どちらも Mecari は要らない。
+- パイプラインの text 段階が落とす文は出力に書かず、`<out>.failures.jsonl` に理由つきで書く（`empty_text` / `no_lexical_content` / `analysis_failed`、および `empty_render`、入力不備の `bad_json` / `missing_id` / `missing_text` / `duplicate_id`）。集計は `<out>.summary.json`。
+- 中断再開: 出力と失敗ファイルにある ID は飛ばす（途中で切れた最後の行は消してから再開）。`--workers`（既定は CPU 数）のプロセスがそれぞれモデルを読む。
+- `eval-set` は各項目の `text` を指定の表記に置き換え、元の文を `original_text`、`frontend_id` を項目と `meta` に入れる（`scripts/vast_jobs/make_kana_eval_set.py` と同じ考え方）。表記が空になる項目は落として `meta.dropped` に記録する。
+- 実測（2026-12-16、M 系 Mac 16 CPU、`--readings` あり）: CuteTTS-jp `manifests-v2/all_clustered.jsonl` 286,864 行が 47 秒（約 6,100 行/s）、失敗 0、アクセント不明（`#`）2 行（「うわぁぁ…！」のような長い伸ばし）。`text_raw` と `text_normalized` の差は 15 行で、すべて前後の空白だけ（D 案の出力は同じ）。
+
+## 10. 未解決
 
 - pymecari は PyPI 未公開。学習サーバー用の Linux wheel を固定して保管する場所を決める（Actions の成果物は 14 日で消える）。
 - `#`（アクセント不明）を学習に入れるか、その文を除くか。`/`（句境界）の効果。実験で決める。

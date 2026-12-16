@@ -1,4 +1,5 @@
-# J1 の K=10 比較（RTX 4090 24GB）: t サンプル数 K=10（上流の既定）、batch 6、10k step。
+# J1 の K=10 比較（48GB 以上の GPU）: t サンプル数 K=10（上流の既定）、batch 6、10k step。
+#   本番データ（43 万発話）では 4090（24GB）が step 約 100 でメモリ不足になった（2026-12-16）。
 #   K=10 batch 8 は probe（30 step）で 22.7 GB、smoke では probe から終盤に約 +3 GB 伸びたので危ない。
 #   batch 6 なら 1 step の DiT サンプル数 6 x 10 = 60 が K=4 batch 16 の 64 とほぼ同じ。
 #   K=10 BATCH= CONFIG=configs/train/j1_prod_k10.yaml RUN_NAME=j1_k10 DATA_DIR=... \

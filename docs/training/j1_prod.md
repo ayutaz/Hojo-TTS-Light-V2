@@ -63,11 +63,12 @@ K は 1 フレームあたりの時刻 t のサンプル数（`TTS_AUDIO_DIFFUSI
 # K=10、batch 6（K=10 batch 8 は probe で 22.7GB。終盤に +3GB 伸びるので余裕が無い）
 K=10 CONFIG=configs/train/j1_prod_k10.yaml RUN_NAME=j1_k10 DATA_DIR=/workspace/data/j1 \
   bash scripts/vast_jobs/p2_train_j1.sh
-# K=4、batch 16、同じ長さ
-K=4 RUN_NAME=j1_k4_10k DATA_DIR=/workspace/data/j1 MAX_STEPS=10000 \
-  EXTRA_OVERRIDES="scheduler.total_steps=10000 scheduler.warmup_steps=300" \
+# K=4、batch 16、同じ長さ・warmup・LR の曲線
+K=4 CONFIG=configs/train/j1_prod_k4_10k.yaml RUN_NAME=j1_k4_10k DATA_DIR=/workspace/data/j1 \
   bash scripts/vast_jobs/p2_train_j1.sh
 ```
+
+- K=10 batch 6 は、本番データでは 24GB の 4090 に収まらない（step 約 100 でメモリ不足）。48GB の GPU（RTX 6000 Ada など）で、2 本を同じ GPU で順に回す。
 
 - 1 step で DiT が見るサンプル数は K=10 batch 6 で 60、K=4 batch 16 で 64 とほぼ同じ。LM が見る発話数は K=4 側が 2.7 倍多い。
 - 1 本あたり学習は約 35〜60 分。2 台に分けて同時に回してもよい。

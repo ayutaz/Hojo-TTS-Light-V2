@@ -38,8 +38,19 @@ train = [
     "einops",
     "matplotlib",
 ]
-# Placeholder: ASR / MOS predictors etc. for evaluation will be added later.
-eval = []
+# Automatic evaluation (hojo_jp.eval). Heavier optional backends are installed by hand
+# when needed: nemo_toolkit[asr] (parakeet / ReazonSpeech), parakeet-mlx, speechbrain,
+# modelscope (CAM++), utmosv2, pyworld (docs/evaluation/README.md).
+eval = [
+    # CuteTTS-jp 読みCER (reading_form) uses pyopenjtalk-plus; same frontend here.
+    "pyopenjtalk-plus>=0.4,<1",
+    "regex",
+    "pyyaml",
+    "psutil",
+    "scipy",
+    "faster-whisper>=1.1",
+    "mlx-whisper>=0.4 ; sys_platform == 'darwin' and platform_machine == 'arm64'",
+]
 # Japanese frontend (hojo_jp.text). pymecari is not on PyPI yet: this builds it from the
 # pinned commit (needs bazelisk + clang, Python >= 3.11). Prebuilt wheels and the Linux
 # build steps: docs/architecture/frontend.md.

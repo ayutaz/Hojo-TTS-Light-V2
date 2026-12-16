@@ -1,0 +1,25 @@
+# EXP-001: 学習前の公開モデル（HojoAI/Hojo-TTS-Light-V2, 1-step 蒸留版）の日本語ベースライン。
+# Vast.ai GPU 上で実行する:
+#   .venv/bin/python -m hojo_jp.eval --config configs/eval/p1_baseline.yaml                 # A: 原文
+# 片仮名版の評価セットは scripts/vast_jobs/make_kana_eval_set.py で作る。
+experiment_id: exp001-baseline-raw
+eval_set: eval_sets/hojo_ja_cat_v1/hojo_ja_cat_v1.json
+eval_set_sha256: null
+mode: synth
+system:
+  name: hojo-tts-light-v2-public
+  checkpoint: HojoAI/Hojo-TTS-Light-V2@5a9774bb
+  frontend: none
+synth:
+  spec: hojo_torch
+  options: {device: cuda, model_dir: /workspace/ckpt/Hojo-TTS-Light-V2, diffusion_steps: 1}
+  reference_audio: /workspace/ref_ja_tsukuyomi.wav
+  seed: 42
+  max_duration_s: 60.0
+asr:
+  primary: {backend: hf_whisper, model: kotoba-whisper-v2.0, device: cuda, max_new_tokens: 128}
+metrics:
+  reading_converter: pyopenjtalk_cutetts
+  f0: false
+  speaker: null
+output_dir: runs/eval/{experiment_id}

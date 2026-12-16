@@ -1,0 +1,1122 @@
+{
+  "name": "hojo_ja_cat_v1",
+  "version": "1",
+  "description": "Hand-written Japanese sentences, 20 per category (normal, number, proper_noun, long, alnum_mixed, short), with hand-checked katakana readings.",
+  "license": "CC0-1.0",
+  "meta": {
+    "categories": [
+      "normal",
+      "number",
+      "proper_noun",
+      "long",
+      "alnum_mixed",
+      "short"
+    ],
+    "n_per_category": 20,
+    "reading_style": "pronunciation katakana as pyopenjtalk g2p(kana=True): は->ワ, へ->エ, を->オ, long vowels as ー, no punctuation, ヴ->バ行 (normalize_kana)",
+    "alternatives": "meta.alternatives = other acceptable readings of the whole sentence",
+    "verification": "readings written by hand, then compared with pyopenjtalk-plus g2p(kana=True) and pymecari pronunciation (prons_pitch) after normalize_kana; every mismatch was decided by hand (python -m hojo_jp.eval.sets.hojo_cat --check)",
+    "short_length_rule": "1-6 chars, punctuation / brackets / spaces not counted",
+    "long_length_rule": "60-150 chars including punctuation"
+  },
+  "content_sha256": "2e97ae7466072c538cccea0b63bb340d9c14665e43e43725351bbc085ce8d5f6",
+  "n_items": 120,
+  "items": [
+    {
+      "id": "normal-000",
+      "text": "窓を開けると、冷たい風が部屋に入ってきた。",
+      "reading": "マドオアケルトツメタイカゼガヘヤニハイッテキタ",
+      "category": "normal",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "normal-001",
+      "text": "駅前の新しいパン屋は、朝から行列ができている。",
+      "reading": "エキマエノアタラシイパンヤワアサカラギョーレツガデキテイル",
+      "category": "normal",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "normal-002",
+      "text": "雨が上がったので、傘を持たずに出かけた。",
+      "reading": "アメガアガッタノデカサオモタズニデカケタ",
+      "category": "normal",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "normal-003",
+      "text": "祖母は毎朝、庭の花に水をやっている。",
+      "reading": "ソボワマイアサニワノハナニミズオヤッテイル",
+      "category": "normal",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "normal-004",
+      "text": "この道をまっすぐ進むと、小さな公園があります。",
+      "reading": "コノミチオマッスグススムトチーサナコーエンガアリマス",
+      "category": "normal",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "normal-005",
+      "text": "彼女は静かに本を閉じて、窓の外を見つめた。",
+      "reading": "カノジョワシズカニホンオトジテマドノソトオミツメタ",
+      "category": "normal",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "normal-006",
+      "text": "夕飯の支度をしながら、ラジオで天気予報を聞いた。",
+      "reading": "ユーハンノシタクオシナガララジオデテンキヨホーオキイタ",
+      "category": "normal",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "normal-007",
+      "text": "久しぶりに会った友人は、少し背が伸びていた。",
+      "reading": "ヒサシブリニアッタユージンワスコシセガノビテイタ",
+      "category": "normal",
+      "subset": "main",
+      "source": "handwritten",
+      "meta": {
+        "alternatives": [
+          "ヒサシブリニアッタユージンワスコシセイガノビテイタ"
+        ]
+      }
+    },
+    {
+      "id": "normal-008",
+      "text": "冷蔵庫の中には、卵と牛乳しか残っていなかった。",
+      "reading": "レーゾーコノナカニワタマゴトギューニューシカノコッテイナカッタ",
+      "category": "normal",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "normal-009",
+      "text": "図書館では、大きな声で話さないでください。",
+      "reading": "トショカンデワオーキナコエデハナサナイデクダサイ",
+      "category": "normal",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "normal-010",
+      "text": "明日の会議は、午後からに変更になりました。",
+      "reading": "アシタノカイギワゴゴカラニヘンコーニナリマシタ",
+      "category": "normal",
+      "subset": "main",
+      "source": "handwritten",
+      "meta": {
+        "alternatives": [
+          "アスノカイギワゴゴカラニヘンコーニナリマシタ",
+          "ミョーニチノカイギワゴゴカラニヘンコーニナリマシタ"
+        ]
+      }
+    },
+    {
+      "id": "normal-011",
+      "text": "子どもたちが、川原で石を投げて遊んでいる。",
+      "reading": "コドモタチガカワラデイシオナゲテアソンデイル",
+      "category": "normal",
+      "subset": "main",
+      "source": "handwritten",
+      "meta": {
+        "alternatives": [
+          "コドモタチガカワハラデイシオナゲテアソンデイル"
+        ]
+      }
+    },
+    {
+      "id": "normal-012",
+      "text": "電車が遅れたせいで、約束の時間に間に合わなかった。",
+      "reading": "デンシャガオクレタセイデヤクソクノジカンニマニアワナカッタ",
+      "category": "normal",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "normal-013",
+      "text": "疲れたときは、温かいお茶を飲むと落ち着きます。",
+      "reading": "ツカレタトキワアタタカイオチャオノムトオチツキマス",
+      "category": "normal",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "normal-014",
+      "text": "隣の家の犬は、郵便屋さんを見るといつも吠える。",
+      "reading": "トナリノイエノイヌワユービンヤサンオミルトイツモホエル",
+      "category": "normal",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "normal-015",
+      "text": "先生に褒められて、弟はとてもうれしそうだった。",
+      "reading": "センセーニホメラレテオトートワトテモウレシソーダッタ",
+      "category": "normal",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "normal-016",
+      "text": "山の上から見下ろす町は、まるで模型のようだった。",
+      "reading": "ヤマノウエカラミオロスマチワマルデモケーノヨーダッタ",
+      "category": "normal",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "normal-017",
+      "text": "洗濯物が乾かないので、部屋の中に干しておいた。",
+      "reading": "センタクモノガカワカナイノデヘヤノナカニホシテオイタ",
+      "category": "normal",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "normal-018",
+      "text": "困ったことがあったら、遠慮なく相談してください。",
+      "reading": "コマッタコトガアッタラエンリョナクソーダンシテクダサイ",
+      "category": "normal",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "normal-019",
+      "text": "どうして急に黙ってしまったの？",
+      "reading": "ドーシテキューニダマッテシマッタノ",
+      "category": "normal",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "number-000",
+      "text": "会議は3月15日の午後2時から始まります。",
+      "reading": "カイギワサンガツジューゴニチノゴゴニジカラハジマリマス",
+      "category": "number",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "number-001",
+      "text": "このノートは一冊百二十円です。",
+      "reading": "コノノートワイッサツヒャクニジューエンデス",
+      "category": "number",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "number-002",
+      "text": "2026年の夏は、例年より暑い日が続いた。",
+      "reading": "ニセンニジューロクネンノナツワレーネンヨリアツイヒガツズイタ",
+      "category": "number",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "number-003",
+      "text": "駅から会場までは、歩いて約8分かかります。",
+      "reading": "エキカラカイジョーマデワアルイテヤクハップンカカリマス",
+      "category": "number",
+      "subset": "main",
+      "source": "handwritten",
+      "meta": {
+        "alternatives": [
+          "エキカラカイジョーマデワアルイテヤクハチフンカカリマス"
+        ]
+      }
+    },
+    {
+      "id": "number-004",
+      "text": "体重は先月より1.5キロ減りました。",
+      "reading": "タイジューワセンゲツヨリイッテンゴキロヘリマシタ",
+      "category": "number",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "number-005",
+      "text": "合計金額は、税込みで3,980円になります。",
+      "reading": "ゴーケーキンガクワゼーコミデサンゼンキューヒャクハチジューエンニナリマス",
+      "category": "number",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "number-006",
+      "text": "朝の6時半に目覚ましが鳴った。",
+      "reading": "アサノロクジハンニメザマシガナッタ",
+      "category": "number",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "number-007",
+      "text": "この塔の高さは、ちょうど634メートルです。",
+      "reading": "コノトーノタカサワチョードロッピャクサンジューヨンメートルデス",
+      "category": "number",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "number-008",
+      "text": "気温は朝から上がり続け、午後4時には35度に達した。",
+      "reading": "キオンワアサカラアガリツズケゴゴヨジニワサンジューゴドニタッシタ",
+      "category": "number",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "number-009",
+      "text": "四月一日から、新しい制度が始まる。",
+      "reading": "シガツツイタチカラアタラシイセードガハジマル",
+      "category": "number",
+      "subset": "main",
+      "source": "handwritten",
+      "meta": {
+        "alternatives": [
+          "シガツイチニチカラアタラシイセードガハジマル"
+        ]
+      }
+    },
+    {
+      "id": "number-010",
+      "text": "参加者は全部で二百五十六人だった。",
+      "reading": "サンカシャワゼンブデニヒャクゴジューロクニンダッタ",
+      "category": "number",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "number-011",
+      "text": "電池の残量が20%を切りました。",
+      "reading": "デンチノザンリョーガニジュッパーセントオキリマシタ",
+      "category": "number",
+      "subset": "main",
+      "source": "handwritten",
+      "meta": {
+        "alternatives": [
+          "デンチノザンリョーガニジッパーセントオキリマシタ",
+          "デンチノザンリョーガニジューパーセントオキリマシタ"
+        ]
+      }
+    },
+    {
+      "id": "number-012",
+      "text": "午前10時30分に、正面の入口に集合してください。",
+      "reading": "ゴゼンジュージサンジュップンニショーメンノイリグチニシューゴーシテクダサイ",
+      "category": "number",
+      "subset": "main",
+      "source": "handwritten",
+      "meta": {
+        "alternatives": [
+          "ゴゼンジュージサンジップンニショーメンノイリグチニシューゴーシテクダサイ"
+        ]
+      }
+    },
+    {
+      "id": "number-013",
+      "text": "この橋の長さは、およそ450メートルある。",
+      "reading": "コノハシノナガサワオヨソヨンヒャクゴジューメートルアル",
+      "category": "number",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "number-014",
+      "text": "卵を3個と、牛乳を200ミリリットル用意します。",
+      "reading": "タマゴオサンコトギューニューオニヒャクミリリットルヨーイシマス",
+      "category": "number",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "number-015",
+      "text": "1日に2リットルの水を飲むようにしている。",
+      "reading": "イチニチニニリットルノミズオノムヨーニシテイル",
+      "category": "number",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "number-016",
+      "text": "彼は1998年12月24日に生まれた。",
+      "reading": "カレワセンキューヒャクキュージューハチネンジューニガツニジューヨッカニウマレタ",
+      "category": "number",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "number-017",
+      "text": "残り時間は、あと4分17秒です。",
+      "reading": "ノコリジカンワアトヨンプンジューナナビョーデス",
+      "category": "number",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "number-018",
+      "text": "敷地の広さは約1万5千平方メートルだ。",
+      "reading": "シキチノヒロサワヤクイチマンゴセンヘーホーメートルダ",
+      "category": "number",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "number-019",
+      "text": "第3章の7ページから読み始めてください。",
+      "reading": "ダイサンショーノナナページカラヨミハジメテクダサイ",
+      "category": "number",
+      "subset": "main",
+      "source": "handwritten",
+      "meta": {
+        "alternatives": [
+          "ダイサンショーノシチページカラヨミハジメテクダサイ"
+        ]
+      }
+    },
+    {
+      "id": "proper_noun-000",
+      "text": "京都の清水寺には、毎年多くの観光客が訪れる。",
+      "reading": "キョートノキヨミズデラニワマイトシオークノカンコーキャクガオトズレル",
+      "category": "proper_noun",
+      "subset": "main",
+      "source": "handwritten",
+      "meta": {
+        "alternatives": [
+          "キョートノキヨミズデラニワマイネンオークノカンコーキャクガオトズレル"
+        ]
+      }
+    },
+    {
+      "id": "proper_noun-001",
+      "text": "織田信長は、桶狭間の戦いで今川義元を破った。",
+      "reading": "オダノブナガワオケハザマノタタカイデイマガワヨシモトオヤブッタ",
+      "category": "proper_noun",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "proper_noun-002",
+      "text": "北海道の札幌から、函館まで特急で向かった。",
+      "reading": "ホッカイドーノサッポロカラハコダテマデトッキューデムカッタ",
+      "category": "proper_noun",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "proper_noun-003",
+      "text": "紫式部は、平安時代に源氏物語を書いた。",
+      "reading": "ムラサキシキブワヘーアンジダイニゲンジモノガタリオカイタ",
+      "category": "proper_noun",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "proper_noun-004",
+      "text": "気象庁は、関東甲信地方の梅雨明けを発表した。",
+      "reading": "キショーチョーワカントーコーシンチホーノツユアケオハッピョーシタ",
+      "category": "proper_noun",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "proper_noun-005",
+      "text": "沖縄の那覇空港に着くと、空気が湿っていた。",
+      "reading": "オキナワノナハクーコーニツクトクーキガシメッテイタ",
+      "category": "proper_noun",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "proper_noun-006",
+      "text": "架空の探偵、霧島蒼一郎が事件の謎に挑む。",
+      "reading": "カクーノタンテーキリシマソーイチローガジケンノナゾニイドム",
+      "category": "proper_noun",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "proper_noun-007",
+      "text": "坂本龍馬は、土佐藩の出身として知られている。",
+      "reading": "サカモトリョーマワトサハンノシュッシントシテシラレテイル",
+      "category": "proper_noun",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "proper_noun-008",
+      "text": "信濃川は、日本で最も長い川です。",
+      "reading": "シナノガワワニホンデモットモナガイカワデス",
+      "category": "proper_noun",
+      "subset": "main",
+      "source": "handwritten",
+      "meta": {
+        "alternatives": [
+          "シナノガワワニッポンデモットモナガイカワデス"
+        ]
+      }
+    },
+    {
+      "id": "proper_noun-009",
+      "text": "大阪の道頓堀で、たこ焼きを食べ歩いた。",
+      "reading": "オーサカノドートンボリデタコヤキオタベアルイタ",
+      "category": "proper_noun",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "proper_noun-010",
+      "text": "国立国会図書館には、膨大な資料が保管されている。",
+      "reading": "コクリツコッカイトショカンニワボーダイナシリョーガホカンサレテイル",
+      "category": "proper_noun",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "proper_noun-011",
+      "text": "徳川家康は、江戸に幕府を開いた。",
+      "reading": "トクガワイエヤスワエドニバクフオヒライタ",
+      "category": "proper_noun",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "proper_noun-012",
+      "text": "鹿児島の桜島から、今朝も噴煙が上がった。",
+      "reading": "カゴシマノサクラジマカラケサモフンエンガアガッタ",
+      "category": "proper_noun",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "proper_noun-013",
+      "text": "物語の主人公、春野ひなたは小さな港町で育った。",
+      "reading": "モノガタリノシュジンコーハルノヒナタワチーサナミナトマチデソダッタ",
+      "category": "proper_noun",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "proper_noun-014",
+      "text": "奈良の東大寺には、大きな大仏がある。",
+      "reading": "ナラノトーダイジニワオーキナダイブツガアル",
+      "category": "proper_noun",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "proper_noun-015",
+      "text": "宮沢賢治は、岩手県の花巻で生まれた。",
+      "reading": "ミヤザワケンジワイワテケンノハナマキデウマレタ",
+      "category": "proper_noun",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "proper_noun-016",
+      "text": "文部科学省が、新しい指針をまとめた。",
+      "reading": "モンブカガクショーガアタラシイシシンオマトメタ",
+      "category": "proper_noun",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "proper_noun-017",
+      "text": "長崎の出島は、江戸時代に貿易の窓口だった。",
+      "reading": "ナガサキノデジマワエドジダイニボーエキノマドグチダッタ",
+      "category": "proper_noun",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "proper_noun-018",
+      "text": "聖徳太子は、十七条の憲法を定めたとされる。",
+      "reading": "ショートクタイシワジューシチジョーノケンポーオサダメタトサレル",
+      "category": "proper_noun",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "proper_noun-019",
+      "text": "金沢の兼六園で、雪吊りを見物した。",
+      "reading": "カナザワノケンロクエンデユキツリオケンブツシタ",
+      "category": "proper_noun",
+      "subset": "main",
+      "source": "handwritten",
+      "meta": {
+        "alternatives": [
+          "カナザワノケンロクエンデユキズリオケンブツシタ"
+        ]
+      }
+    },
+    {
+      "id": "long-000",
+      "text": "週末に家族で山へ出かけたが、途中から急に雲が厚くなり、冷たい雨が降り始めたので、私たちは予定を変えて麓の温泉宿で一晩ゆっくり過ごすことにした。",
+      "reading": "シューマツニカゾクデヤマエデカケタガトチューカラキューニクモガアツクナリツメタイアメガフリハジメタノデワタシタチワヨテーオカエテフモトノオンセンヤドデヒトバンユックリスゴスコトニシタ",
+      "category": "long",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "long-001",
+      "text": "新しい職場に移ってから三か月がたち、ようやく仕事の流れがつかめてきたものの、毎朝の満員電車にだけはどうしても慣れることができず、最近は少し早起きをして空いている電車に乗るようにしている。",
+      "reading": "アタラシイショクバニウツッテカラサンカゲツガタチヨーヤクシゴトノナガレガツカメテキタモノノマイアサノマンインデンシャニダケワドーシテモナレルコトガデキズサイキンワスコシハヤオキオシテスイテイルデンシャニノルヨーニシテイル",
+      "category": "long",
+      "subset": "main",
+      "source": "handwritten",
+      "meta": {
+        "alternatives": [
+          "アタラシイショクバニウツッテカラサンカゲツガタチヨーヤクシゴトノナガレガツカメテキタモノノマイアサノマンインデンシャニダケワドーシテモナレルコトガデキズサイキンワスコシハヤオキオシテアイテイルデンシャニノルヨーニシテイル"
+        ]
+      }
+    },
+    {
+      "id": "long-002",
+      "text": "祖父が若い頃に使っていた古い万年筆を引き出しの奥から見つけたので、インクを入れ直して試しに手紙を書いてみると、思っていたよりもずっと滑らかに字が書けて驚いた。",
+      "reading": "ソフガワカイコロニツカッテイタフルイマンネンヒツオヒキダシノオクカラミツケタノデインクオイレナオシテタメシニテガミオカイテミルトオモッテイタヨリモズットナメラカニジガカケテオドロイタ",
+      "category": "long",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "long-003",
+      "text": "駅の改札を出たところで道に迷っていた旅行者に声をかけられ、地図を見せてもらいながら目的のホテルまでの行き方を説明したのだが、結局わかりにくかったので途中まで一緒に歩いて案内した。",
+      "reading": "エキノカイサツオデタトコロデミチニマヨッテイタリョコーシャニコエオカケラレチズオミセテモライナガラモクテキノホテルマデノイキカタオセツメーシタノダガケッキョクワカリニクカッタノデトチューマデイッショニアルイテアンナイシタ",
+      "category": "long",
+      "subset": "main",
+      "source": "handwritten",
+      "meta": {
+        "alternatives": [
+          "エキノカイサツオデタトコロデミチニマヨッテイタリョコーシャニコエオカケラレチズオミセテモライナガラモクテキノホテルマデノユキカタオセツメーシタノダガケッキョクワカリニクカッタノデトチューマデイッショニアルイテアンナイシタ"
+        ]
+      }
+    },
+    {
+      "id": "long-004",
+      "text": "図書館で借りた本の返却期限をすっかり忘れていて、気がついたときには一週間も過ぎていたので、慌てて窓口へ持っていき、係の人に事情を話して丁寧に謝った。",
+      "reading": "トショカンデカリタホンノヘンキャクキゲンオスッカリワスレテイテキガツイタトキニワイッシューカンモスギテイタノデアワテテマドグチエモッテイキカカリノヒトニジジョーオハナシテテーネーニアヤマッタ",
+      "category": "long",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "long-005",
+      "text": "長い間ずっと迷っていたけれど、思い切って料理教室に通い始めてみたら、包丁の持ち方から出汁の取り方まで基本を一つずつ教えてもらえて、家で作る食事が前よりずっと楽しくなった。",
+      "reading": "ナガイアイダズットマヨッテイタケレドオモイキッテリョーリキョーシツニカヨイハジメテミタラホーチョーノモチカタカラダシノトリカタマデキホンオヒトツズツオシエテモラエテイエデツクルショクジガマエヨリズットタノシクナッタ",
+      "category": "long",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "long-006",
+      "text": "台風が近づいているという知らせを受けて、町の人たちは朝早くから窓に板を打ちつけたり、庭の植木鉢を家の中へ運び込んだりと、それぞれが思い思いの方法で備えを進めていた。",
+      "reading": "タイフーガチカズイテイルトイウシラセオウケテマチノヒトタチワアサハヤクカラマドニイタオウチツケタリニワノウエキバチオイエノナカエハコビコンダリトソレゾレガオモイオモイノホーホーデソナエオススメテイタ",
+      "category": "long",
+      "subset": "main",
+      "source": "handwritten",
+      "meta": {
+        "alternatives": [
+          "タイフーガチカズイテイルトユーシラセオウケテマチノヒトタチワアサハヤクカラマドニイタオウチツケタリニワノウエキバチオイエノナカエハコビコンダリトソレゾレガオモイオモイノホーホーデソナエオススメテイタ"
+        ]
+      }
+    },
+    {
+      "id": "long-007",
+      "text": "小学生の頃、夏休みの自由研究で近所の川に住む生き物を調べたことがあり、そのときに見つけた小さな魚の名前を図鑑で探し当てた喜びは、今でもはっきりと覚えている。",
+      "reading": "ショーガクセーノコロナツヤスミノジユーケンキューデキンジョノカワニスムイキモノオシラベタコトガアリソノトキニミツケタチーサナサカナノナマエオズカンデサガシアテタヨロコビワイマデモハッキリトオボエテイル",
+      "category": "long",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "long-008",
+      "text": "引っ越しの準備を始めてみると、押し入れの奥から何年も開けていない段ボール箱がいくつも出てきて、中身を一つずつ確かめているうちに、気づけば半日が過ぎてしまっていた。",
+      "reading": "ヒッコシノジュンビオハジメテミルトオシイレノオクカラナンネンモアケテイナイダンボールバコガイクツモデテキテナカミオヒトツズツタシカメテイルウチニキズケバハンニチガスギテシマッテイタ",
+      "category": "long",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "long-009",
+      "text": "雪の降る夜に、暖炉の前で毛布にくるまりながら温かいスープを飲んでいると、外の冷たさがうそのように感じられて、このまま朝まで静かに過ごしていたいと思った。",
+      "reading": "ユキノフルヨルニダンロノマエデモーフニクルマリナガラアタタカイスープオノンデイルトソトノツメタサガウソノヨーニカンジラレテコノママアサマデシズカニスゴシテイタイトオモッタ",
+      "category": "long",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "long-010",
+      "text": "市役所の窓口で手続きをするために朝早く出かけたのに、必要な書類を一枚だけ家に置き忘れていたことに気づき、結局もう一度取りに帰ることになって、午前中がまるごとつぶれてしまった。",
+      "reading": "シヤクショノマドグチデテツズキオスルタメニアサハヤクデカケタノニヒツヨーナショルイオイチマイダケイエニオキワスレテイタコトニキズキケッキョクモーイチドトリニカエルコトニナッテゴゼンチューガマルゴトツブレテシマッタ",
+      "category": "long",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "long-011",
+      "text": "夜遅くまで続いた話し合いの末に、委員会はようやく結論をまとめたが、反対していた人たちの意見も報告書の最後にきちんと書き添えることで、なんとか全員の納得を得ることができた。",
+      "reading": "ヨルオソクマデツズイタハナシアイノスエニイインカイワヨーヤクケツロンオマトメタガハンタイシテイタヒトタチノイケンモホーコクショノサイゴニキチントカキソエルコトデナントカゼンインノナットクオエルコトガデキタ",
+      "category": "long",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "long-012",
+      "text": "庭の片隅に植えたトマトの苗は、最初のうちは元気がなくて心配していたが、毎日欠かさず水をやって様子を見ているうちに少しずつ育ち、夏の終わりには赤い実をたくさんつけてくれた。",
+      "reading": "ニワノカタスミニウエタトマトノナエワサイショノウチワゲンキガナクテシンパイシテイタガマイニチカカサズミズオヤッテヨースオミテイルウチニスコシズツソダチナツノオワリニワアカイミオタクサンツケテクレタ",
+      "category": "long",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "long-013",
+      "text": "久しぶりに実家へ帰ると、子どもの頃に毎日通っていた商店街の様子がすっかり変わっていて、よく買い物をした八百屋も、店先で昼寝をしていた猫も、もうどこにも見当たらなかった。",
+      "reading": "ヒサシブリニジッカエカエルトコドモノコロニマイニチカヨッテイタショーテンガイノヨースガスッカリカワッテイテヨクカイモノオシタヤオヤモミセサキデヒルネオシテイタネコモモードコニモミアタラナカッタ",
+      "category": "long",
+      "subset": "main",
+      "source": "handwritten",
+      "meta": {
+        "alternatives": [
+          "ヒサシブリニジッカエカエルトコドモノコロニマイニチトーッテイタショーテンガイノヨースガスッカリカワッテイテヨクカイモノオシタヤオヤモミセサキデヒルネオシテイタネコモモードコニモミアタラナカッタ"
+        ]
+      }
+    },
+    {
+      "id": "long-014",
+      "text": "外国から来た友人を案内するために、どこへ連れていけば喜んでもらえるかをあれこれ考えた結果、有名な観光地ではなく、地元の人しか知らない小さな食堂で一緒に昼ご飯を食べることにした。",
+      "reading": "ガイコクカラキタユージンオアンナイスルタメニドコエツレテイケバヨロコンデモラエルカオアレコレカンガエタケッカユーメーナカンコーチデワナクジモトノヒトシカシラナイチーサナショクドーデイッショニヒルゴハンオタベルコトニシタ",
+      "category": "long",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "long-015",
+      "text": "毎朝同じ時間に家を出て、同じ道を歩き、同じ角の喫茶店でコーヒーを一杯だけ飲んでから仕事へ向かうという習慣を、彼はもう十年以上も一日も欠かさずに続けているそうだ。",
+      "reading": "マイアサオナジジカンニイエオデテオナジミチオアルキオナジカドノキッサテンデコーヒーオイッパイダケノンデカラシゴトエムカウトイウシューカンオカレワモージューネンイジョーモイチニチモカカサズニツズケテイルソーダ",
+      "category": "long",
+      "subset": "main",
+      "source": "handwritten",
+      "meta": {
+        "alternatives": [
+          "マイアサオナジジカンニイエオデテオナジミチオアルキオナジカドノキッサテンデコーヒーオイッパイダケノンデカラシゴトエムカウトユーシューカンオカレワモージューネンイジョーモイチニチモカカサズニツズケテイルソーダ"
+        ]
+      }
+    },
+    {
+      "id": "long-016",
+      "text": "演奏会の本番を翌日に控えて、楽団の人たちは夜遅くまで練習を重ねていたが、指揮者は最後に全員を集めて、今夜はもう十分だから早く帰ってよく眠るようにと穏やかな声で告げた。",
+      "reading": "エンソーカイノホンバンオヨクジツニヒカエテガクダンノヒトタチワヨルオソクマデレンシューオカサネテイタガシキシャワサイゴニゼンインオアツメテコンヤワモージューブンダカラハヤクカエッテヨクネムルヨーニトオダヤカナコエデツゲタ",
+      "category": "long",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "long-017",
+      "text": "古い木造の校舎は来年の春に取り壊されることが決まり、最後の見学会には卒業生が大勢集まって、懐かしい教室の机に座ったり、廊下の柱に残る落書きを探したりして名残を惜しんだ。",
+      "reading": "フルイモクゾーノコーシャワライネンノハルニトリコワサレルコトガキマリサイゴノケンガクカイニワソツギョーセーガオーゼーアツマッテナツカシイキョーシツノツクエニスワッタリローカノハシラニノコルラクガキオサガシタリシテナゴリオオシンダ",
+      "category": "long",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "long-018",
+      "text": "森の奥にある小さな湖は、風のない朝になると水面が鏡のように静まり返り、周りの木々や空に浮かぶ雲をそのまま映し出すので、それを目当てに夜明け前から写真を撮りに来る人も多い。",
+      "reading": "モリノオクニアルチーサナミズウミワカゼノナイアサニナルトミナモガカガミノヨーニシズマリカエリマワリノキギヤソラニウカブクモオソノママウツシダスノデソレオメアテニヨアケマエカラシャシンオトリニクルヒトモオーイ",
+      "category": "long",
+      "subset": "main",
+      "source": "handwritten",
+      "meta": {
+        "alternatives": [
+          "モリノオクニアルチーサナミズウミワカゼノナイアサニナルトスイメンガカガミノヨーニシズマリカエリマワリノキギヤソラニウカブクモオソノママウツシダスノデソレオメアテニヨアケマエカラシャシンオトリニクルヒトモオーイ"
+        ]
+      }
+    },
+    {
+      "id": "long-019",
+      "text": "電話の向こうの母は、いつもと変わらない明るい声で近所の出来事を楽しそうに話してくれたが、電話を切ったあとで、本当は少し寂しいのかもしれないと思い、次の休みには必ず帰ろうと決めた。",
+      "reading": "デンワノムコーノハハワイツモトカワラナイアカルイコエデキンジョノデキゴトオタノシソーニハナシテクレタガデンワオキッタアトデホントーワスコシサビシイノカモシレナイトオモイツギノヤスミニワカナラズカエロートキメタ",
+      "category": "long",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "alnum_mixed-000",
+      "text": "新しいPCを買ったので、データを移している。",
+      "reading": "アタラシイピーシーオカッタノデデータオウツシテイル",
+      "category": "alnum_mixed",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "alnum_mixed-001",
+      "text": "会議の資料はPDFで送ってください。",
+      "reading": "カイギノシリョーワピーディーエフデオクッテクダサイ",
+      "category": "alnum_mixed",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "alnum_mixed-002",
+      "text": "USBメモリが見つからなくて困っている。",
+      "reading": "ユーエスビーメモリガミツカラナクテコマッテイル",
+      "category": "alnum_mixed",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "alnum_mixed-003",
+      "text": "AIを使った翻訳の精度が、年々上がっている。",
+      "reading": "エーアイオツカッタホンヤクノセードガネンネンアガッテイル",
+      "category": "alnum_mixed",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "alnum_mixed-004",
+      "text": "詳しくはexample.comをご覧ください。",
+      "reading": "クワシクワエグザンプルドットコムオゴランクダサイ",
+      "category": "alnum_mixed",
+      "subset": "main",
+      "source": "handwritten",
+      "meta": {
+        "alternatives": [
+          "クワシクワイグザンプルドットコムオゴランクダサイ"
+        ]
+      }
+    },
+    {
+      "id": "alnum_mixed-005",
+      "text": "型番はKX-200Bで間違いありません。",
+      "reading": "カタバンワケーエックスニヒャクビーデマチガイアリマセン",
+      "category": "alnum_mixed",
+      "subset": "main",
+      "source": "handwritten",
+      "meta": {
+        "alternatives": [
+          "カタバンワケーエックスニーマルマルビーデマチガイアリマセン",
+          "カタバンワケーエックスハイフンニヒャクビーデマチガイアリマセン"
+        ]
+      }
+    },
+    {
+      "id": "alnum_mixed-006",
+      "text": "明日のミーティングはZoomで行います。",
+      "reading": "アシタノミーティングワズームデオコナイマス",
+      "category": "alnum_mixed",
+      "subset": "main",
+      "source": "handwritten",
+      "meta": {
+        "alternatives": [
+          "アスノミーティングワズームデオコナイマス"
+        ]
+      }
+    },
+    {
+      "id": "alnum_mixed-007",
+      "text": "Wi-Fiのパスワードを教えてもらえますか。",
+      "reading": "ワイファイノパスワードオオシエテモラエマスカ",
+      "category": "alnum_mixed",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "alnum_mixed-008",
+      "text": "このアプリはiOSとAndroidの両方に対応している。",
+      "reading": "コノアプリワアイオーエストアンドロイドノリョーホーニタイオーシテイル",
+      "category": "alnum_mixed",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "alnum_mixed-009",
+      "text": "SNSで話題になったカフェに行ってみた。",
+      "reading": "エスエヌエスデワダイニナッタカフェニイッテミタ",
+      "category": "alnum_mixed",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "alnum_mixed-010",
+      "text": "荷物の追跡番号はJP12345です。",
+      "reading": "ニモツノツイセキバンゴーワジェーピーイチニーサンヨンゴーデス",
+      "category": "alnum_mixed",
+      "subset": "main",
+      "source": "handwritten",
+      "meta": {
+        "alternatives": [
+          "ニモツノツイセキバンゴーワジェーピーイチマンニセンサンビャクヨンジューゴデス",
+          "ニモツノツイセキバンゴーワジェーピーイチニサンヨンゴデス"
+        ]
+      }
+    },
+    {
+      "id": "alnum_mixed-011",
+      "text": "DVDとCDを、まとめて箱にしまった。",
+      "reading": "ディーブイディートシーディーオマトメテハコニシマッタ",
+      "category": "alnum_mixed",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "alnum_mixed-012",
+      "text": "3Dプリンターで、小さな部品を作った。",
+      "reading": "スリーディープリンターデチーサナブヒンオツクッタ",
+      "category": "alnum_mixed",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "alnum_mixed-013",
+      "text": "このファイルはUTF-8で保存してください。",
+      "reading": "コノファイルワユーティーエフエイトデホゾンシテクダサイ",
+      "category": "alnum_mixed",
+      "subset": "main",
+      "source": "handwritten",
+      "meta": {
+        "alternatives": [
+          "コノファイルワユーティーエフエートデホゾンシテクダサイ",
+          "コノファイルワユーティーエフハチデホゾンシテクダサイ"
+        ]
+      }
+    },
+    {
+      "id": "alnum_mixed-014",
+      "text": "ATMでお金を下ろしてから、買い物に行く。",
+      "reading": "エーティーエムデオカネオオロシテカラカイモノニイク",
+      "category": "alnum_mixed",
+      "subset": "main",
+      "source": "handwritten",
+      "meta": {
+        "alternatives": [
+          "エイティーエムデオカネオオロシテカラカイモノニイク"
+        ]
+      }
+    },
+    {
+      "id": "alnum_mixed-015",
+      "text": "会社のVPNにつながらないので、IT部門に連絡した。",
+      "reading": "カイシャノブイピーエヌニツナガラナイノデアイティーブモンニレンラクシタ",
+      "category": "alnum_mixed",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "alnum_mixed-016",
+      "text": "新製品のGPSセンサーは、誤差が数cmしかない。",
+      "reading": "シンセーヒンノジーピーエスセンサーワゴサガスーセンチシカナイ",
+      "category": "alnum_mixed",
+      "subset": "main",
+      "source": "handwritten",
+      "meta": {
+        "alternatives": [
+          "シンセーヒンノジーピーエスセンサーワゴサガスーセンチメートルシカナイ"
+        ]
+      }
+    },
+    {
+      "id": "alnum_mixed-017",
+      "text": "受付はAM9時からPM5時までです。",
+      "reading": "ウケツケワエーエムクジカラピーエムゴジマデデス",
+      "category": "alnum_mixed",
+      "subset": "main",
+      "source": "handwritten",
+      "meta": {
+        "alternatives": [
+          "ウケツケワゴゼンクジカラゴゴゴジマデデス"
+        ]
+      }
+    },
+    {
+      "id": "alnum_mixed-018",
+      "text": "サイトはwww.example.jpです。",
+      "reading": "サイトワダブリューダブリューダブリュードットエグザンプルドットジェーピーデス",
+      "category": "alnum_mixed",
+      "subset": "main",
+      "source": "handwritten",
+      "meta": {
+        "alternatives": [
+          "サイトワダブリューダブリューダブリュードットイグザンプルドットジェーピーデス",
+          "サイトワダブリュダブリュダブリュドットエグザンプルドットジェーピーデス"
+        ]
+      }
+    },
+    {
+      "id": "alnum_mixed-019",
+      "text": "彼は笑顔でOKのサインを出した。",
+      "reading": "カレワエガオデオーケーノサインオダシタ",
+      "category": "alnum_mixed",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "short-000",
+      "text": "はい。",
+      "reading": "ハイ",
+      "category": "short",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "short-001",
+      "text": "え？",
+      "reading": "エ",
+      "category": "short",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "short-002",
+      "text": "あ。",
+      "reading": "ア",
+      "category": "short",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "short-003",
+      "text": "うん。",
+      "reading": "ウン",
+      "category": "short",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "short-004",
+      "text": "いいえ。",
+      "reading": "イーエ",
+      "category": "short",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "short-005",
+      "text": "ええ。",
+      "reading": "エー",
+      "category": "short",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "short-006",
+      "text": "ありがとう。",
+      "reading": "アリガトー",
+      "category": "short",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "short-007",
+      "text": "おはよう。",
+      "reading": "オハヨー",
+      "category": "short",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "short-008",
+      "text": "ただいま。",
+      "reading": "タダイマ",
+      "category": "short",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "short-009",
+      "text": "おやすみ。",
+      "reading": "オヤスミ",
+      "category": "short",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "short-010",
+      "text": "そうですね。",
+      "reading": "ソーデスネ",
+      "category": "short",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "short-011",
+      "text": "本当？",
+      "reading": "ホントー",
+      "category": "short",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "short-012",
+      "text": "待って！",
+      "reading": "マッテ",
+      "category": "short",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "short-013",
+      "text": "了解です。",
+      "reading": "リョーカイデス",
+      "category": "short",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "short-014",
+      "text": "大丈夫。",
+      "reading": "ダイジョーブ",
+      "category": "short",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "short-015",
+      "text": "行こう。",
+      "reading": "イコー",
+      "category": "short",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "short-016",
+      "text": "えっ、何？",
+      "reading": "エッナニ",
+      "category": "short",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "short-017",
+      "text": "はい、どうぞ。",
+      "reading": "ハイドーゾ",
+      "category": "short",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "short-018",
+      "text": "さようなら。",
+      "reading": "サヨーナラ",
+      "category": "short",
+      "subset": "main",
+      "source": "handwritten"
+    },
+    {
+      "id": "short-019",
+      "text": "ごめんね。",
+      "reading": "ゴメンネ",
+      "category": "short",
+      "subset": "main",
+      "source": "handwritten"
+    }
+  ]
+}

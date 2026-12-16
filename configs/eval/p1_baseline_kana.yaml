@@ -1,0 +1,23 @@
+# EXP-001: 学習前の公開モデル（HojoAI/Hojo-TTS-Light-V2, 1-step 蒸留版）の日本語ベースライン。
+# B 条件: 入力を検証済みの片仮名読みに置き換えたセット（scripts/vast_jobs/make_kana_eval_set.py で作る）。
+experiment_id: exp001-baseline-kana
+eval_set: data/eval/hojo_ja_cat_v1_kana.json
+eval_set_sha256: null
+mode: synth
+system:
+  name: hojo-tts-light-v2-public
+  checkpoint: HojoAI/Hojo-TTS-Light-V2@5a9774bb
+  frontend: kana_reading
+synth:
+  spec: hojo_torch
+  options: {device: cuda, model_dir: /workspace/ckpt/Hojo-TTS-Light-V2, diffusion_steps: 1}
+  reference_audio: /workspace/ref_ja_tsukuyomi.wav
+  seed: 42
+  max_duration_s: 60.0
+asr:
+  primary: {backend: hf_whisper, model: kotoba-whisper-v2.0, device: cuda, max_new_tokens: 128}
+metrics:
+  reading_converter: pyopenjtalk_cutetts
+  f0: false
+  speaker: null
+output_dir: runs/eval/{experiment_id}

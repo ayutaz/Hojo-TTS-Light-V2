@@ -1,0 +1,20 @@
+# Mac sanity check: ASR floor on real recordings (no TTS). No download if the MLX weights
+# are cached (~1.4 GB). Build the local eval set first (see docs/evaluation/README.md):
+#   .venv/bin/python -c "from hojo_jp.eval.ljspeech import ljspeech_eval_set as f; \
+#     from hojo_jp.eval.manifest import save_eval_set as s; \
+#     s(f('<ljspeech dir>', name='tsukuyomi-smoke'), 'data/eval/tsukuyomi_smoke.json')"
+experiment_id: mac-smoke-real-kotoba-mlx
+eval_set: data/eval/tsukuyomi_smoke.json
+mode: real
+system:
+  name: human-recordings
+  checkpoint: null
+  frontend: none
+asr:
+  # Same weights as CuteTTS-jp (kotoba-whisper-v2.0) converted to MLX; not bit-identical
+  # to the transformers path used for the comparable numbers (see cutetts_compat.yaml).
+  primary: {backend: mlx_whisper, model: kotoba-whisper-v2.0}
+metrics:
+  reading_converter: pyopenjtalk_cutetts
+  f0: false
+output_dir: runs/eval/{experiment_id}

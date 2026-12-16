@@ -1,0 +1,41 @@
+BASIC5000_0001:
+  text_level0: 猫をこたつで見かけました。
+  kana_level0: ねこをこたつでみかけました
+  text_level1: 猫をこたつで見かけました。
+  text_level2: 猫をこたつで見かけました。
+  kana_level2: ねこをこたつでみかけました
+  kana_level3: ねこをこたつでみかけました
+  phone_level3: n-e-k-o-o-k-o-t-a-ts-u-d-e-m-i-k-a-k-e-m-a-sh-i-t-a
+BASIC5000_0002:
+  text_level0: 今日は、東京の空がとても青いですか？
+  kana_level0: きょーわ、とーきょーのそらがとてもあおいですか？
+  text_level1: 今日は、東京の空がとても青いですか？
+  text_level2: 今日は、東京の空がとても青いですか？
+  kana_level2: きょーわ、とーきょーのそらがとてもあおいですか？
+  kana_level3: きょーわ、とーきょーのそらがとてもあおいですか？
+  phone_level3: ky-o-o-w-a-pau-t-o-o-ky-o-o-n-o-s-o-r-a-g-a-t-o-t-e-m-o-a-o-i-d-e-s-u-k-a
+BASIC5000_0003:
+  text_level0: 駅前の バイオリン教室に通う。
+  kana_level0: えきまえの ばいおりんきょーしつにかよう
+  text_level1: 駅前の ヴァイオリン教室に通う。
+  text_level2: 駅前の ヴァイオリン教室へ通う。
+  kana_level2: えきまえの ゔぁいおりんきょーしつえかよう
+  kana_level3: えきまえの、ゔぁいおりんきょーしつえ、かよう
+  phone_level3: e-k-i-m-a-e-n-o-pau-b-a-i-o-r-i-N-ky-o-o-sh-i-ts-u-e-k-a-y-o-o
+  comment: 架空の注記です
+BASIC5000_0004:
+  text_level0: 箱が３つ届いた。
+  kana_level0: はこがみっつとどいた
+  text_level1: 箱が３つ届いた。
+  text_level2: 箱が３つ届いた。
+  kana_level2: はこがみっつとどいた
+  kana_level3: はこがみっつとどいた
+  phone_level3: h-a-k-o-g-a-m-i-cl-ts-u-t-o-d-o-i-t-a
+BASIC5000_0005:
+  text_level0: 明日は雨が降るでしょう。
+  kana_level0: あしたわあめがふるでしょー
+  text_level1: 明日は雨が降るでしょう。
+  text_level2: 明日は雨が降るでしょう。
+  kana_level2: あしたわあめがふるでしょー
+  kana_level3: あしたわあめがふるでしょー
+  phone_level3: a-sh-i-t-a-w-a-a-m-e-g-a-f-u-r-u-d-e-sh-o-o

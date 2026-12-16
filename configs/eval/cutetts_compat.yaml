@@ -1,0 +1,34 @@
+# Same measurement as CuteTTS-jp scripts/evaluate_japanese_cer.py (Vast.ai GPU).
+#   ASR      : kotoba-tech/kotoba-whisper-v2.0, transformers generate(language=ja,
+#              task=transcribe, max_new_tokens=128), fp16 on CUDA, greedy
+#   CER      : NFKC + CuteTTS character class removed (incl. "ー"), Levenshtein / len(ref)
+#   読みCER  : pyopenjtalk(-plus) reading_form on both sides, then the same CER
+#   headline : sentence mean of the `in_domain` subset (600) -> report "By subset"
+#   synthesis: voice_clone, one shared prompt (CuteTTS-jp assets/default_reference.wav),
+#              seed 42, one take per sentence
+# The 600-line v3 set is not public: convert it when found
+#   python -m hojo_jp.eval.sets.cutetts convert <eval_set_v3.json> --out data/eval/cutetts_jp_v3.json
+# or rebuild it (see eval_sets/cutetts_jp_v3/README.md), then pin its sha256 below.
+experiment_id: hojo-ja-cutetts-compat
+eval_set: data/eval/cutetts_jp_v3.json
+eval_set_sha256: null
+mode: synth
+system:
+  name: hojo-tts-light-v2-ja
+  checkpoint: checkpoints/CHANGE_ME
+  frontend: none            # REQUIRED: none / accent / kana_full / ... (input text frontend)
+synth:
+  spec: hojo_torch
+  options: {device: cuda}
+  reference_audio: data/eval/cutetts_default_reference.wav
+  seed: 42
+  max_duration_s: 64.0      # CuteTTS-jp: max_decode_length 400 / 6.25 Hz; adjust to Hojo's cap
+  perf: {n: 50, warmup: 2, long_text: {lengths: [50, 100, 200, 400, 800]}}
+asr:
+  primary: {backend: hf_whisper, model: kotoba-whisper-v2.0, device: cuda, max_new_tokens: 128}
+  secondary: {backend: nemo, model: parakeet-tdt_ctc-0.6b-ja}
+metrics:
+  reading_converter: pyopenjtalk_cutetts
+  f0: false
+  speaker: {name: wavlm_ecapa, unispeech_dir: CHANGE_ME/UniSpeech, checkpoint: CHANGE_ME/wavlm_large_finetune.pth}
+output_dir: runs/eval/{experiment_id}

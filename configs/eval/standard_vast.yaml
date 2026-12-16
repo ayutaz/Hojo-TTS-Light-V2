@@ -1,0 +1,26 @@
+# Standard protocol (docs/research/related-work.md §5.7) on a Vast.ai GPU, on the
+# category set (normal / number / proper_noun / long / alnum_mixed / short).
+experiment_id: hojo-ja-standard
+eval_set: eval_sets/hojo_ja_cat_v1/hojo_ja_cat_v1.json
+eval_set_sha256: 2e97ae7466072c538cccea0b63bb340d9c14665e43e43725351bbc085ce8d5f6
+mode: audio_dir
+audio_dir: runs/synth/CHANGE_ME
+system:
+  name: hojo-tts-light-v2-ja
+  checkpoint: checkpoints/CHANGE_ME
+  frontend: none
+asr:
+  # Whisper-large-v3, temperature 0, no prompt, condition_on_previous_text=False
+  primary: {backend: faster_whisper, model: whisper-large-v3, device: cuda, compute_type: float16, beam_size: 1}
+  # non-autoregressive secondary ASR -> asr_disagreement flag (repetition hallucinations)
+  secondary: {backend: nemo, model: parakeet-tdt_ctc-0.6b-ja}
+  # kana ASR -> kana_cer against the verified readings of the set
+  kana: {backend: hf_whisper, model: kana-whisper, device: cuda, max_new_tokens: 440}
+metrics:
+  reading_converter: pyopenjtalk_cutetts   # also report the CuteTTS-jp 読みCER
+  kana_reference_converter: pyopenjtalk    # only for items without a verified reading
+  f0: true
+  speaker: {name: wavlm_ecapa, unispeech_dir: CHANGE_ME/UniSpeech, checkpoint: CHANGE_ME/wavlm_large_finetune.pth}
+  mos: [utmos22]
+  max_duration_s: null
+output_dir: runs/eval/{experiment_id}

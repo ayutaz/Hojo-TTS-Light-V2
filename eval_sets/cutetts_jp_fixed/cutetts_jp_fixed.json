@@ -1,0 +1,222 @@
+{
+  "name": "cutetts_jp_fixed",
+  "version": "1",
+  "description": "CuteTTS-jp scripts/build_eval_set.py の OUT_OF_DOMAIN 12 文と PHONETIC 10 文（ロシア語・英語の 2 つを除いた後）。読みは Hojo-TTS-Light-V2 で人手確認した発音形カタカナ。",
+  "license": "Apache-2.0. Sentences: Copyright 2026 ayutaz, CuteTTS-jp (https://github.com/ayutaz/CuteTTS-jp, scripts/build_eval_set.py). Readings: Hojo-TTS-Light-V2 contributors, Apache-2.0.",
+  "meta": {
+    "source_repo": "https://github.com/ayutaz/CuteTTS-jp",
+    "source_file": "scripts/build_eval_set.py",
+    "reading_convention": "発音形カタカナ（は→ワ、を→オ、へ→エ）、句読点なし、長音は「ー」"
+  },
+  "content_sha256": "2e258b1db4c3581526a7bfccfeb5d8ecae3277acad27eb7b2ea65318561ff8df",
+  "n_items": 22,
+  "items": [
+    {
+      "id": "out_of_domain-000",
+      "text": "今日は八月三十一日、気温は摂氏三十二度です。",
+      "reading": "キョーワハチガツサンジューイチニチキオンワセッシサンジューニドデス",
+      "category": "number",
+      "subset": "out_of_domain",
+      "source": "CuteTTS-jp scripts/build_eval_set.py (Apache-2.0, Copyright 2026 ayutaz)"
+    },
+    {
+      "id": "out_of_domain-001",
+      "text": "会議は午後二時十五分から第三会議室で行います。",
+      "reading": "カイギワゴゴニジジューゴフンカラダイサンカイギシツデオコナイマス",
+      "category": "number",
+      "subset": "out_of_domain",
+      "source": "CuteTTS-jp scripts/build_eval_set.py (Apache-2.0, Copyright 2026 ayutaz)"
+    },
+    {
+      "id": "out_of_domain-002",
+      "text": "東京都渋谷区の人口はおよそ二十三万人です。",
+      "reading": "トーキョートシブヤクノジンコーワオヨソニジューサンマンニンデス",
+      "category": "number",
+      "subset": "out_of_domain",
+      "source": "CuteTTS-jp scripts/build_eval_set.py (Apache-2.0, Copyright 2026 ayutaz)"
+    },
+    {
+      "id": "out_of_domain-003",
+      "text": "価格は千二百八十円、消費税込みです。",
+      "reading": "カカクワセンニヒャクハチジューエンショーヒゼーコミデス",
+      "category": "number",
+      "subset": "out_of_domain",
+      "source": "CuteTTS-jp scripts/build_eval_set.py (Apache-2.0, Copyright 2026 ayutaz)"
+    },
+    {
+      "id": "out_of_domain-004",
+      "text": "新幹線のぞみ百三十七号は九時四十二分に発車します。",
+      "reading": "シンカンセンノゾミヒャクサンジューナナゴーワクジヨンジューニフンニハッシャシマス",
+      "category": "number",
+      "subset": "out_of_domain",
+      "source": "CuteTTS-jp scripts/build_eval_set.py (Apache-2.0, Copyright 2026 ayutaz)",
+      "meta": {
+        "alternatives": [
+          "シンカンセンノゾミヒャクサンジューシチゴーワクジヨンジューニフンニハッシャシマス"
+        ]
+      }
+    },
+    {
+      "id": "out_of_domain-005",
+      "text": "この製品の型番はエーピー三千五百二十です。",
+      "reading": "コノセーヒンノカタバンワエーピーサンゼンゴヒャクニジューデス",
+      "category": "number",
+      "subset": "out_of_domain",
+      "source": "CuteTTS-jp scripts/build_eval_set.py (Apache-2.0, Copyright 2026 ayutaz)"
+    },
+    {
+      "id": "out_of_domain-006",
+      "text": "売上高は前年比百十五パーセントに達しました。",
+      "reading": "ウリアゲダカワゼンネンヒヒャクジューゴパーセントニタッシマシタ",
+      "category": "number",
+      "subset": "out_of_domain",
+      "source": "CuteTTS-jp scripts/build_eval_set.py (Apache-2.0, Copyright 2026 ayutaz)"
+    },
+    {
+      "id": "out_of_domain-007",
+      "text": "北緯三十五度、東経百三十九度の地点です。",
+      "reading": "ホクイサンジューゴドトーケーヒャクサンジューキュードノチテンデス",
+      "category": "number",
+      "subset": "out_of_domain",
+      "source": "CuteTTS-jp scripts/build_eval_set.py (Apache-2.0, Copyright 2026 ayutaz)"
+    },
+    {
+      "id": "out_of_domain-008",
+      "text": "彼は千九百八十七年に大阪府堺市で生まれました。",
+      "reading": "カレワセンキューヒャクハチジューナナネンニオーサカフサカイシデウマレマシタ",
+      "category": "number",
+      "subset": "out_of_domain",
+      "source": "CuteTTS-jp scripts/build_eval_set.py (Apache-2.0, Copyright 2026 ayutaz)",
+      "meta": {
+        "alternatives": [
+          "カレワセンキューヒャクハチジューシチネンニオーサカフサカイシデウマレマシタ"
+        ]
+      }
+    },
+    {
+      "id": "out_of_domain-009",
+      "text": "全長二十三点五メートル、重量は四トンあります。",
+      "reading": "ゼンチョーニジューサンテンゴメートルジューリョーワヨントンアリマス",
+      "category": "number",
+      "subset": "out_of_domain",
+      "source": "CuteTTS-jp scripts/build_eval_set.py (Apache-2.0, Copyright 2026 ayutaz)"
+    },
+    {
+      "id": "out_of_domain-010",
+      "text": "電話番号は零三の千二百三十四の五千六百七十八です。",
+      "reading": "デンワバンゴーワゼロサンノセンニヒャクサンジューヨンノゴセンロッピャクナナジューハチデス",
+      "category": "number",
+      "subset": "out_of_domain",
+      "source": "CuteTTS-jp scripts/build_eval_set.py (Apache-2.0, Copyright 2026 ayutaz)",
+      "meta": {
+        "alternatives": [
+          "デンワバンゴーワレーサンノセンニヒャクサンジューヨンノゴセンロッピャクナナジューハチデス",
+          "デンワバンゴーワゼロサンノセンニヒャクサンジューヨンノゴセンロッピャクシチジューハチデス"
+        ]
+      }
+    },
+    {
+      "id": "out_of_domain-011",
+      "text": "第七十二回全国大会は名古屋で開催されます。",
+      "reading": "ダイナナジューニカイゼンコクタイカイワナゴヤデカイサイサレマス",
+      "category": "number",
+      "subset": "out_of_domain",
+      "source": "CuteTTS-jp scripts/build_eval_set.py (Apache-2.0, Copyright 2026 ayutaz)",
+      "meta": {
+        "alternatives": [
+          "ダイシチジューニカイゼンコクタイカイワナゴヤデカイサイサレマス"
+        ]
+      }
+    },
+    {
+      "id": "phonetic-000",
+      "text": "切符を買って、はっきりと言った。",
+      "reading": "キップオカッテハッキリトイッタ",
+      "category": "phonetic",
+      "subset": "phonetic",
+      "source": "CuteTTS-jp scripts/build_eval_set.py (Apache-2.0, Copyright 2026 ayutaz)"
+    },
+    {
+      "id": "phonetic-001",
+      "text": "みんなで新聞を読んだ関心事。",
+      "reading": "ミンナデシンブンオヨンダカンシンジ",
+      "category": "phonetic",
+      "subset": "phonetic",
+      "source": "CuteTTS-jp scripts/build_eval_set.py (Apache-2.0, Copyright 2026 ayutaz)",
+      "meta": {
+        "alternatives": [
+          "ミンナデシンブンオヨンダカンシンゴト"
+        ]
+      }
+    },
+    {
+      "id": "phonetic-002",
+      "text": "コーヒーとケーキをどうぞ、ゆっくり。",
+      "reading": "コーヒートケーキオドーゾユックリ",
+      "category": "phonetic",
+      "subset": "phonetic",
+      "source": "CuteTTS-jp scripts/build_eval_set.py (Apache-2.0, Copyright 2026 ayutaz)"
+    },
+    {
+      "id": "phonetic-003",
+      "text": "白紙の設計図を素直に見つめた。",
+      "reading": "ハクシノセッケーズオスナオニミツメタ",
+      "category": "phonetic",
+      "subset": "phonetic",
+      "source": "CuteTTS-jp scripts/build_eval_set.py (Apache-2.0, Copyright 2026 ayutaz)"
+    },
+    {
+      "id": "phonetic-004",
+      "text": "ちょっと待って、そこはまっすぐだよ。",
+      "reading": "チョットマッテソコワマッスグダヨ",
+      "category": "phonetic",
+      "subset": "phonetic",
+      "source": "CuteTTS-jp scripts/build_eval_set.py (Apache-2.0, Copyright 2026 ayutaz)"
+    },
+    {
+      "id": "phonetic-005",
+      "text": "三年間、九分九厘まで来ていた。",
+      "reading": "サンネンカンクブクリンマデキテイタ",
+      "category": "phonetic",
+      "subset": "phonetic",
+      "source": "CuteTTS-jp scripts/build_eval_set.py (Apache-2.0, Copyright 2026 ayutaz)"
+    },
+    {
+      "id": "phonetic-006",
+      "text": "パンダとペンギンが並んでいる。",
+      "reading": "パンダトペンギンガナランデイル",
+      "category": "phonetic",
+      "subset": "phonetic",
+      "source": "CuteTTS-jp scripts/build_eval_set.py (Apache-2.0, Copyright 2026 ayutaz)"
+    },
+    {
+      "id": "phonetic-007",
+      "text": "教育を受けた父は、京都へ行った。",
+      "reading": "キョーイクオウケタチチワキョートエイッタ",
+      "category": "phonetic",
+      "subset": "phonetic",
+      "source": "CuteTTS-jp scripts/build_eval_set.py (Apache-2.0, Copyright 2026 ayutaz)"
+    },
+    {
+      "id": "phonetic-008",
+      "text": "ざあざあ降る雨の中を歩いた。",
+      "reading": "ザーザーフルアメノナカオアルイタ",
+      "category": "phonetic",
+      "subset": "phonetic",
+      "source": "CuteTTS-jp scripts/build_eval_set.py (Apache-2.0, Copyright 2026 ayutaz)",
+      "meta": {
+        "alternatives": [
+          "ザアザアフルアメノナカオアルイタ"
+        ]
+      }
+    },
+    {
+      "id": "phonetic-009",
+      "text": "きっかけは些細な一言だった。",
+      "reading": "キッカケワササイナヒトコトダッタ",
+      "category": "phonetic",
+      "subset": "phonetic",
+      "source": "CuteTTS-jp scripts/build_eval_set.py (Apache-2.0, Copyright 2026 ayutaz)"
+    }
+  ]
+}

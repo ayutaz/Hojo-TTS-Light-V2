@@ -1,0 +1,11 @@
+# ASR floor on human recordings, measured exactly like CuteTTS-jp's 5.59% (読みCER) /
+# 10.42% (CER): 40 plain gol lines (+40 with digits), kotoba-whisper-v2.0 (transformers).
+# Build the set: python -m hojo_jp.eval.sets.cutetts asr-floor <items.json>  (target_audio = data/eval/asr_floor/<wav>)
+experiment_id: asr-floor-kotoba-v2
+eval_set: data/eval/cutetts_jp_asr_floor.json
+mode: real
+system: {name: human-recordings, checkpoint: null, frontend: none}
+asr:
+  primary: {backend: hf_whisper, model: kotoba-whisper-v2.0, device: cuda, max_new_tokens: 128}
+metrics: {reading_converter: pyopenjtalk_cutetts, f0: false}
+output_dir: runs/eval/{experiment_id}

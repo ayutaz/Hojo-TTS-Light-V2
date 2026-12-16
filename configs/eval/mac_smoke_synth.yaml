@@ -1,0 +1,11 @@
+# Plumbing check of the synth mode on a Mac: dummy synthesizer + small MLX ASR, 6 items.
+experiment_id: mac-smoke-synth-dummy
+eval_set: eval_sets/hojo_ja_cat_v1/hojo_ja_cat_v1.json
+mode: synth
+limit: 6
+system: {name: dummy, checkpoint: null, frontend: none}
+synth: {spec: dummy, options: {}, seed: 42, perf: {n: 6, warmup: 1}}
+asr:
+  primary: {backend: mlx_whisper, model: kotoba-whisper-v2.0}
+metrics: {reading_converter: pyopenjtalk_cutetts, f0: false}
+output_dir: runs/eval/{experiment_id}

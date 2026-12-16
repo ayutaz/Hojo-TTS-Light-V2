@@ -32,7 +32,7 @@ stages:
     dnsmos_backend: auto
     dnsmos_batch_size: 16
     min_dnsmos_ovrl: 2.0   # スタジオ朗読（JVS と同じ）
-    min_wada_snr_db: 15.0
+    min_wada_snr_db: 8.0    # 15 では JSUT の 29% が落ちた（10〜15 dB、DNSMOS 中央値 3.33 のスタジオ朗読）。2026-12-16
   asr:
     backend: transformers_whisper
     model_id: kotoba-tech/kotoba-whisper-v2.0

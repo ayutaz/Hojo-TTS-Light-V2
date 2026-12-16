@@ -44,7 +44,7 @@ stages:
     dnsmos_device: auto
     dnsmos_backend: auto
     dnsmos_batch_size: 16
-    min_dnsmos_ovrl: 2.5   # 演技音声。gol と同じ出発点
+    min_dnsmos_ovrl: 2.2   # 演技音声。gol と同じ（2026-12-16 に 2.5 から下げた）
     min_wada_snr_db: 15.0
   asr:
     backend: transformers_whisper

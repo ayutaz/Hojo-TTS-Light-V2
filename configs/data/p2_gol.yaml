@@ -37,7 +37,7 @@ stages:
     dnsmos_device: auto
     dnsmos_backend: auto
     dnsmos_batch_size: 16
-    min_dnsmos_ovrl: 2.5
+    min_dnsmos_ovrl: 2.2   # 2.5 では gol の 19% が落ちた（中央値 2.78、つくよみちゃんでも 2.24〜）。2026-12-16 に下げた
     min_wada_snr_db: 15.0
   asr:
     backend: transformers_whisper

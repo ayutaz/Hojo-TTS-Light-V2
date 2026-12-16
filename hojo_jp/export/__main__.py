@@ -21,13 +21,17 @@ from typing import Any
 import torch
 
 
-def load_state(path: Path) -> dict[str, torch.Tensor]:
-    """``.safetensors``, or a torch checkpoint (``{"model": state_dict}`` or a state dict)."""
+def load_state(path: Path, *, trusted: bool = False) -> dict[str, torch.Tensor]:
+    """``.safetensors``, or a torch checkpoint (``{"model": state_dict}`` or a state dict).
+
+    ``trusted`` loads with ``weights_only=False``: only for checkpoints written by our own
+    trainer (``hojo_jp.train``), which also hold numpy / python RNG states.
+    """
     if path.suffix == ".safetensors":
         from safetensors.torch import load_file
 
         return load_file(str(path))
-    obj: Any = torch.load(str(path), map_location="cpu", weights_only=True)
+    obj: Any = torch.load(str(path), map_location="cpu", weights_only=not trusted)
     if isinstance(obj, dict) and isinstance(obj.get("model"), dict):
         obj = obj["model"]
     if not isinstance(obj, dict):
@@ -56,6 +60,11 @@ def main(argv: Sequence[str] | None = None) -> None:
     pkg.add_argument("--tokenizer", type=Path, default=None, help="tokenizer dir (default: base)")
     pkg.add_argument("--onnx", choices=("export", "copy", "none"), default="export")
     pkg.add_argument("--allow-missing", action="store_true")
+    pkg.add_argument(
+        "--trusted-checkpoint",
+        action="store_true",
+        help="load --state with weights_only=False (only for our own hojo_jp.train checkpoints)",
+    )
     pkg.add_argument("--training-commit", default=None)
     pkg.add_argument("--meta", action="append", default=[], help="extra provenance key=value")
 
@@ -75,7 +84,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         meta = _parse_meta(args.meta)
         meta.setdefault("state", str(args.state))
         result = export_hf_package(
-            load_state(args.state),
+            load_state(args.state, trusted=args.trusted_checkpoint),
             args.tokenizer,
             args.out,
             args.base,

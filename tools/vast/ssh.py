@@ -159,7 +159,7 @@ def setup_script(
     lines += ['mkdir -p "$DIR" "$DIR/logs/vast"', 'cd "$DIR"']
     if install_deps:
         lines += [
-            "if [ -f pyproject.toml ]; then uv sync --extra train --extra eval",
+            "if [ -f pyproject.toml ]; then uv sync --extra train --extra eval --extra jp --extra export",
             "elif [ -f requirements.txt ]; then [ -d .venv ] || uv venv -q --system-site-packages .venv; uv pip install -q -p .venv/bin/python -r requirements.txt",
             "else [ -d .venv ] || uv venv -q --system-site-packages .venv; fi",
         ]

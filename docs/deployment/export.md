@@ -39,6 +39,15 @@ python -m hojo_jp.export verify-onnx --hf-model exported_ja --ref <snapshot>/onn
 
 `--state` には `.safetensors`、または `{"model": state_dict}` 形式の torch チェックポイントを渡す（`weights_only=True` で読む）。
 
+学習の checkpoint（`hojo_jp.train` が書く `step-XXXXXXXX.pt`）は numpy の乱数状態も持つので、`weights_only=True` では読めない。自分たちの学習が書いたファイルに限り `--trusted-checkpoint` を付ける。J1 の checkpoint は学習した重みだけを持つ（`checkpoint.model_state: trainable`）ので、凍結した VAE・ECAPA などを base から補う `--allow-missing` も要る。補ったキーは `hojo_jp_export.json` に残る。
+
+```bash
+python -m hojo_jp.export package --trusted-checkpoint --allow-missing \
+  --state /workspace/runs/j1_prod/checkpoints/step-00120000.pt \
+  --base /root/.cache/hojo_jp/packages/hojo-v2-92d903c8-kana-related-s0 \
+  --out /workspace/export/j1_prod_step120000 --onnx export
+```
+
 ## 2. `export_hf_package` の仕様
 
 ### 2.1 受け付ける state dict

@@ -2,7 +2,13 @@
 
 ## いまの段階
 
-Phase 2 の本番データの取り込み（708 時間）が終わり、J1 本番の学習を H100 で回している（run `j1_prod`、instance 66223651、120k step、2,000 step ごとに読み CER を評価）。t サンプル数 10 との比較（`j1_k10`、10k step）を 4090（instance 66241976）で並行して回す。Vast.ai の費用は累計 約 $13（概算、台帳: docs/costs/ledger.jsonl）。
+J1（708 時間、K=4、120k step）が終わり、最終評価を EXP-006 にまとめた。いま並行して動いているもの:
+
+- **Stop-Aware GROW（強化学習）**: H100（instance 66223651）、run `rl_grow`、J1 の最終 checkpoint から 1,500 step（batch 2 × 勾配累積 4、約 11 秒/step）。経過は `python -m tools.vast logs 66223651 --session rl`、評価は `/workspace/runs/rl_grow/`。
+- **英中の replay の前処理**: LibriTTS-R EN・Emilia-YODAS EN は完了。AISHELL-3（66285594）と Emilia-YODAS ZH（66302146）を処理中。出力は J2 の台（66285592）の `/workspace/data/p4/` に Mac 経由で集め、送り終えた台は削除する。
+- **J2（英中 replay）の準備**: 66285592 に J1 のデータ（`/workspace/data/p2/merged`）と書き出し（`/workspace/export/j1_prod_step120000`）を送り済み。英中がそろったら merge して `configs/train/j2_replay.yaml` で学習する。
+
+J1 の書き出し・最終 checkpoint・評価は Mac の `~/hojo-vast-runs/p2j1/` に回収済み。Vast.ai の費用は累計 約 $30（概算、台帳: docs/costs/ledger.jsonl）。
 
 ## 完了したこと
 
@@ -24,14 +30,16 @@ Phase 2 の本番データの取り込み（708 時間）が終わり、J1 本�
 | 前処理ベンチ（EXP-002） | 1 台で入力 1 時間あたり 32 秒（高速化前 288 秒）。採用率は時間で 69% | experiments/EXP-002-preprocess-bench.md |
 | 学習 smoke（EXP-003） | t サンプル 4・batch 16 で 18〜21GB、約 80 発話/秒。1,000 step を完走 | experiments/EXP-003-j1-train-smoke.md |
 | 本番データの取り込み（EXP-004） | gol 293h・moe 218h・Emilia-YODAS 179h・CV 9h・JSUT 9h（計 708h、43.5 万発話）。4090 × 9 台で約 2.5 時間、約 $12 | experiments/EXP-004-p2-ingest.md |
+| t サンプル数の比較（EXP-005） | 10k step で K=4 が読み CER 10.6%、K=10 が 20.4%。K=4 を採用 | experiments/EXP-005-j1-k-compare.md |
+| J1 の最終評価（EXP-006） | 読み CER 5.5%（学習前 83%、40 字分割）。未学習話者の参照で停止が壊れる（FLEURS で 76%）。英中を失った。速さは学習前と同じ（Mac CPU RTF 0.17） | experiments/EXP-006-j1-final.md |
 | 実装 | uv・CI、Vast.ai CLI、Mecari 前処理と一括解析、tokenizer 拡張、学習ループ、HF・ONNX への書き戻し、データ取得と前処理、評価 | architecture/、training/、datasets/、evaluation/、deployment/ |
 
 ## 次に行うこと
 
-1. J1 本番の経過を見る: `python -m tools.vast logs 66223651 --session j1`。評価は `/workspace/runs/j1_prod/eval_reading.jsonl`。終わったら checkpoint と評価を pull し、EXP-005 にまとめる。
-2. t サンプル数 4 と 10 の比較（10k step の full 評価どうし）: docs/training/j1_prod.md。
-3. gol の取得に失敗した約 30 ゲームの取り直しと JVS の追加（EXP-004）。
-4. CuteTTS-jp 互換の 600 文評価（所在の確認待ち。無ければ seed 20260903 で再構築する）。
+1. 強化学習の評価（500 step ごとの full 評価）を見て、J1 より良ければ書き出し、読み（40 字分割）と FLEURS zero-shot の停止の失敗を測り直す（EXP-006 5 節と同じ条件）。
+2. 英中がそろったら J2: merge → `K=4 CONFIG=configs/train/j2_replay.yaml RUN_NAME=j2_replay DATA_DIR=/workspace/data/j2 bash scripts/vast_jobs/p2_train_j1.sh`。英語 WER・中国語 CER と日本語の読みを測る。
+3. 未学習話者への頑健化: 参照音声の拡張（帯域制限・雑音・残響）と、読み上げの多話者データの追加（EXP-006 6 節）。
+4. gol の取り直しと JVS の追加（EXP-004）、CuteTTS-jp 互換の 600 文評価。
 
 ## 利用者に確認中・依頼中のこと
 

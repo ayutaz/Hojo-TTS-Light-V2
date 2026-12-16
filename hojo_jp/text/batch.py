@@ -25,9 +25,10 @@ empty; training would drop it), ``bad_json`` / ``missing_id`` / ``missing_text``
 Resume: ids already in the output or the failures file are skipped (a cut-off last line
 is removed first). Workers: one Mecari model per process (``--workers``, default all CPUs).
 
-``eval-set``: replace ``text`` of every item of an evaluation set (``eval_sets/*.json``)
-by its rendering in one style; the original goes to ``original_text`` and the id to
-``frontend_id`` (as ``scripts/vast_jobs/make_kana_eval_set.py`` does for the reading).
+``eval-set``: set ``synth_text`` (the model input) of every item of an evaluation set
+(``eval_sets/*.json``) to its rendering in one style; ``text`` stays the scored sentence and
+the id goes to ``meta.frontend_id`` (as ``scripts/vast_jobs/make_kana_eval_set.py`` does for
+the reading).
 
 Examples::
 
@@ -374,10 +375,10 @@ def make_eval_set(
     model_path: str | None = None,
     options: RenderOptions | None = None,
 ) -> dict[str, Any]:
-    """Write ``src`` with each item's ``text`` replaced by its rendering in ``style``.
+    """Write ``src`` with each item's model input (``synth_text``) rendered in ``style``.
 
-    Items keep every field; ``original_text`` holds the old text and ``frontend_id`` the id
-    to compare with the training data. Items that render to ``""`` are dropped (listed in
+    ``text`` stays the scored sentence (``hojo_jp.eval.manifest.EvalItem``); the id to
+    compare with the training data goes to ``meta.frontend_id`` of each item and the set. Items that render to ``""`` are dropped (listed in
     ``meta.dropped``). Returns the written set.
     """
     st = Style(style)
@@ -393,7 +394,8 @@ def make_eval_set(
                 dropped.append(str(it.get("id")))
                 continue
             fids.add(r.frontend_id)
-            items.append(dict(it, text=r.text, original_text=it["text"], frontend_id=r.frontend_id))
+            item_meta = dict(it.get("meta") or {}, frontend_id=r.frontend_id)
+            items.append(dict(it, synth_text=r.text, meta=item_meta))
         info = fe.info.to_dict()
     meta = dict(data.get("meta") or {})
     meta.update(
@@ -407,8 +409,8 @@ def make_eval_set(
     data.update(
         name=f"{data['name']}_{st.value}",
         description=(
-            f"{data.get('description', '')} (text replaced by hojo_jp.text style {st.value}; "
-            "original in original_text)"
+            f"{data.get('description', '')} (model input synth_text rendered by hojo_jp.text "
+            f"style {st.value}; text is the scored original)"
         ),
         meta=meta,
         items=items,

@@ -141,6 +141,7 @@ def test_eval_set(mecari: Any, tmp_path: Path) -> None:
         json.dumps(
             {
                 "name": "tiny",
+                "version": "1",
                 "description": "x",
                 "meta": {"k": 1},
                 "content_sha256": "abc",
@@ -165,8 +166,12 @@ def test_eval_set(mecari: Any, tmp_path: Path) -> None:
         assert data["n_items"] == 1 and data["meta"]["dropped"] == ["b"]
         assert data["content_sha256"] is None and data["meta"]["k"] == 1
         (item,) = data["items"]
-        assert item["text"] == expected
-        assert item["original_text"] == "今日はいい天気ですね。"
+        # text stays the scored sentence; the model input goes to synth_text (EvalItem)
+        assert item["synth_text"] == expected
+        assert item["text"] == "今日はいい天気ですね。"
         assert item["category"] == "normal"
-        assert item["frontend_id"] == data["meta"]["frontend_id"]
-        assert item["frontend_id"].startswith(f"mecari-prons_pitch-{style}-r")
+        assert item["meta"]["frontend_id"] == data["meta"]["frontend_id"]
+        assert item["meta"]["frontend_id"].startswith(f"mecari-prons_pitch-{style}-r")
+        from hojo_jp.eval.manifest import load_eval_set
+
+        assert load_eval_set(dst).items[0].synth_text == expected

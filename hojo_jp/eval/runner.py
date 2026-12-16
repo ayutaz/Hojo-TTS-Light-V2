@@ -194,6 +194,8 @@ def run_evaluation(
             "text": item.text,
             "status": "ok",
         }
+        if item.synth_text is not None:
+            row["synth_text"] = item.synth_text
         path = _audio_path(cfg, item, out_dir)
         row["audio"] = str(path) if path else None
         wav: np.ndarray | None = None
@@ -204,7 +206,7 @@ def run_evaluation(
                 ref_audio = _speaker_reference(cfg, item)
                 wav, wall, first = _synthesize(
                     synth,
-                    item.text,
+                    item.synth_text if item.synth_text is not None else item.text,
                     reference_audio=ref_audio,
                     seed=synth_cfg.get("seed", cfg.seed),
                 )

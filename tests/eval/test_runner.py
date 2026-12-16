@@ -208,3 +208,39 @@ def test_cli_end_to_end(tmp_path: Path, eval_set_path: Path) -> None:
 def test_shipped_configs_parse(path: Path) -> None:
     cfg = load_config(path)
     assert cfg.system["frontend"]
+
+
+def test_synth_text_is_fed_to_the_model_but_text_is_scored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Derived sets (katakana, Mecari C/D) feed ``synth_text``; CER stays on ``text``."""
+    import hojo_jp.eval.synth as synth_mod
+
+    seen: list[str] = []
+
+    class Recorder:
+        sample_rate = SR
+
+        def __call__(self, text: str, **_: Any) -> np.ndarray:
+            seen.append(text)
+            return _tone(1.0)
+
+    monkeypatch.setattr(synth_mod, "load_synthesizer", lambda *a, **k: Recorder())
+    item = EvalItem(
+        id="n-000", text="今日は良い天気です。", synth_text="キョ'ーワ/ヨ'イ/テ'ンキデス"
+    )
+    path = tmp_path / "set.json"
+    save_eval_set(EvalSet(name="toy_D", version="1", items=(item,)), path)
+    report = run_evaluation(
+        _config(tmp_path, path, mode="synth", synth={"spec": "dummy", "options": {}, "seed": 1})
+    )
+    assert seen == ["キョ'ーワ/ヨ'イ/テ'ンキデス"]
+    row = report["rows"][0]
+    assert row["text"] == "今日は良い天気です。"
+    assert row["synth_text"] == "キョ'ーワ/ヨ'イ/テ'ンキデス"
+
+
+def test_eval_item_round_trips_synth_text() -> None:
+    item = EvalItem(id="a", text="今日", synth_text="キョー")
+    assert EvalItem.from_dict(item.to_dict()) == item
+    assert "synth_text" not in EvalItem(id="b", text="x").to_dict()

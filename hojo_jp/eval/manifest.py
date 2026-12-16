@@ -58,6 +58,9 @@ class EvalItem:
 
     id: str
     text: str
+    #: Model input when it differs from ``text`` (katakana or Mecari C/D renderings of the
+    #: same sentence). Scoring always uses ``text``; ``None`` = synthesize ``text``.
+    synth_text: str | None = None
     #: Verified reading in katakana (no punctuation). ``None`` = not hand-verified; the
     #: reading metric then derives it from ``text`` with the configured kana converter.
     reading: str | None = None

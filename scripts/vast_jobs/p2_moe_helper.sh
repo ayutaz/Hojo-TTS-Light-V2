@@ -10,7 +10,10 @@ for s in ${WAIT_SESSIONS:-}; do
 done
 if [ -n "${GOL_INDEX:-}" ]; then
   echo "== $(date -u +%FT%TZ) gol retry (machine $GOL_INDEX)"
-  MACHINE_INDEX="$GOL_INDEX" NUM_MACHINES="${GOL_MACHINES:-6}" bash scripts/vast_jobs/p2_ingest_gol.sh \
+  # p2_ingest_gol.sh も OUT を出力先として読むので、moe の OUT を渡さない（2026-12-16 にこれで
+  # gol の全ゲームを moe-h<k> へ処理し直してしまった）
+  env -u OUT -u CONFIG MACHINE_INDEX="$GOL_INDEX" NUM_MACHINES="${GOL_MACHINES:-6}" \
+    bash scripts/vast_jobs/p2_ingest_gol.sh \
     || echo "== gol retry failed (rc=$?)"
 fi
 echo "== $(date -u +%FT%TZ) moe -> $OUT"

@@ -23,6 +23,15 @@ reproducible on resume and never fixed to one pair (CuteTTS-jp R-012); speaker e
 the reference (as the official ``_compile_batch``). Utterances longer than
 ``max_target_frames`` are excluded (never cut); the reference is shortened to fit
 ``max_seq_len``.
+
+Mixing (``source_weights``, optional): one merged ``data_dir`` whose rows carry a source
+name (``source_key``, default ``source``). Every epoch draws ``samples_per_epoch`` indices
+(default: the number of kept utterances) so that each source's share equals its normalised
+weight (:class:`SourceMixer`). A source drawn more often than it has utterances repeats all
+of them and draws the remainder without replacement; a source drawn less often gets a
+random subset without replacement. The draw is a pure function of (seed, epoch), and the
+length-bucketed sampler orders that multiset as before, so resume and rank sharding are
+unchanged. Without ``source_weights`` the behaviour is exactly the unmixed one.
 """
 
 from __future__ import annotations
@@ -211,6 +220,7 @@ class Example:
     text: str
     frontend_id: str
     frames: int  # target frames before silence padding
+    source: str = ""
 
 
 @dataclass
@@ -219,14 +229,19 @@ class DatasetStats:
     kept: int = 0
     excluded: Counter[str] = field(default_factory=Counter)
     frontend_ids: Counter[str] = field(default_factory=Counter)
+    sources: Counter[str] = field(default_factory=Counter)  # kept utterances per source
+    mixing: dict[str, Any] = field(default_factory=dict)  # SourceMixer.summary()
 
     def as_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "total": self.total,
             "kept": self.kept,
             "excluded": dict(self.excluded),
             "frontend_ids": dict(self.frontend_ids),
         }
+        if self.mixing:
+            out["mixing"] = self.mixing
+        return out
 
 
 def render_row(row: Mapping[str, Any], style: str) -> tuple[str, str]:
@@ -269,6 +284,7 @@ class PrecomputedTtsDataset(Dataset[dict[str, Any]]):
         silence_latent: np.ndarray | None = None,
         ref_fallback: str = "drop",
         seed: int = 0,
+        source_key: str = "source",
     ) -> None:
         if ref_fallback not in ("drop", "self"):
             raise ValueError("ref_fallback must be 'drop' or 'self'")
@@ -308,7 +324,17 @@ class PrecomputedTtsDataset(Dataset[dict[str, Any]]):
                 continue
             uid = _uid(row)
             cluster = row.get("voice_cluster_id") or row.get("speaker_id") or uid
-            examples.append(Example(uid, str(cluster), text, fid, latents.rows(uid)))
+            src = row.get(source_key)
+            examples.append(
+                Example(
+                    uid,
+                    str(cluster),
+                    text,
+                    fid,
+                    latents.rows(uid),
+                    "" if src is None else str(src),
+                )
+            )
 
         members: dict[str, list[int]] = defaultdict(list)
         for i, ex in enumerate(examples):
@@ -325,6 +351,7 @@ class PrecomputedTtsDataset(Dataset[dict[str, Any]]):
         self.members = {k: np.asarray(v, dtype=np.int64) for k, v in members.items()}
         self.stats.kept = len(examples)
         self.stats.frontend_ids.update(ex.frontend_id for ex in examples)
+        self.stats.sources.update(ex.source for ex in examples)
         if len(self.stats.frontend_ids) > 1:
             logger.warning("several frontend ids in one dataset: {}", self.stats.frontend_ids)
         logger.info("dataset: {}", self.stats.as_dict())
@@ -355,6 +382,10 @@ class PrecomputedTtsDataset(Dataset[dict[str, Any]]):
 
     def lengths(self) -> list[int]:
         return [ex.frames + self.pad_silence_frames for ex in self.examples]
+
+    def sources(self) -> list[str]:
+        """Source name per example (``""`` when the row had no ``source_key``)."""
+        return [ex.source for ex in self.examples]
 
     def reference_index(self, index: int, epoch: int) -> int:
         """Another utterance of the same voice cluster; a pure function of (seed, epoch, index)."""
@@ -402,6 +433,128 @@ class PrecomputedTtsDataset(Dataset[dict[str, Any]]):
         return collate_packed(rows, self.spec)
 
 
+# --------------------------------------------------------------------------- mixing
+
+FRAME_RATE_HZ = 12.5  # VAE latent frames per second
+
+
+class SourceMixer:
+    """Per-epoch index multiset whose source shares follow ``weights``.
+
+    ``weights`` maps every source present in ``sources`` to a weight >= 0 (normalised by
+    their sum; 0 drops the source). A source in the data without a weight, or a weight for a
+    source with no utterance, is an error (typos must not silently change the mix).
+
+    Per epoch: the counts ``round(samples_per_epoch * w)`` are fixed by largest remainder
+    (they sum to ``samples_per_epoch`` and are the same every epoch). A source whose count
+    ``c`` is larger than its ``n`` utterances contributes every utterance ``c // n`` times
+    plus ``c % n`` drawn without replacement; otherwise ``c`` drawn without replacement. The
+    draw depends only on (seed, epoch).
+    """
+
+    def __init__(
+        self,
+        sources: Sequence[str],
+        weights: Mapping[str, float],
+        *,
+        samples_per_epoch: int | None = None,
+        seed: int = 0,
+        frames: Sequence[int] | None = None,
+    ) -> None:
+        if not sources:
+            raise ValueError("dataset is empty")
+        if not weights:
+            raise ValueError("source_weights is empty")
+        src = np.asarray([str(s) for s in sources])
+        present = sorted(set(src.tolist()))
+        unknown = [s for s in present if s not in weights]
+        if unknown:
+            label = ["<missing>" if s == "" else s for s in unknown]
+            raise ValueError(
+                f"source_weights has no weight for source(s) {label} found in the data "
+                f"(weights: {sorted(weights)}); give every source a weight (0 drops it)"
+            )
+        absent = sorted(str(s) for s in weights if str(s) not in present)
+        if absent:
+            raise ValueError(
+                f"source_weights names source(s) {absent} with no utterance in the data "
+                f"(present: {present})"
+            )
+        w = {str(k): float(v) for k, v in weights.items()}
+        bad = {k: v for k, v in w.items() if not np.isfinite(v) or v < 0}
+        if bad:
+            raise ValueError(f"source weights must be finite and >= 0: {bad}")
+        total_w = sum(w.values())
+        if total_w <= 0:
+            raise ValueError("source weights sum to 0")
+        n_total = int(samples_per_epoch) if samples_per_epoch is not None else len(src)
+        if n_total <= 0:
+            raise ValueError(f"samples_per_epoch must be > 0, got {samples_per_epoch}")
+        self.names = present
+        self.seed = int(seed)
+        self.samples_per_epoch = n_total
+        self.weights = {k: w[k] / total_w for k in present}
+        self.members = {k: np.flatnonzero(src == k).astype(np.int64) for k in present}
+        # largest-remainder allocation of n_total over the normalised weights
+        exact = np.asarray([self.weights[k] * n_total for k in present])
+        counts = np.floor(exact).astype(np.int64)
+        rest = n_total - int(counts.sum())
+        if rest > 0:
+            order = np.argsort(-(exact - counts), kind="stable")
+            counts[order[:rest]] += 1
+        self.counts = {k: int(c) for k, c in zip(present, counts, strict=True)}
+        self._frames = None if frames is None else np.asarray(frames, dtype=np.int64)
+
+    def indices(self, epoch: int) -> np.ndarray:
+        """The epoch's dataset indices (sorted; the batch sampler shuffles them)."""
+        parts: list[np.ndarray] = []
+        for i, name in enumerate(self.names):
+            pool, count = self.members[name], self.counts[name]
+            if count == 0:
+                continue
+            rng = np.random.default_rng([self.seed, int(epoch), 104729, i])
+            reps, rem = divmod(count, pool.size)
+            if reps:
+                parts.append(np.tile(pool, reps))
+            if rem:
+                parts.append(rng.choice(pool, size=rem, replace=False))
+        out = np.concatenate(parts) if parts else np.zeros(0, dtype=np.int64)
+        return np.sort(out)
+
+    def summary(self) -> dict[str, Any]:
+        """Per source: utterances, hours (when frames are known), weight, draws per epoch."""
+        out: dict[str, Any] = {"samples_per_epoch": self.samples_per_epoch, "sources": {}}
+        for name in self.names:
+            pool = self.members[name]
+            info: dict[str, Any] = {
+                "utterances": int(pool.size),
+                "weight": round(self.weights[name], 6),
+                "per_epoch": self.counts[name],
+                "share": round(self.counts[name] / self.samples_per_epoch, 6),
+                "repeat_factor": round(self.counts[name] / pool.size, 4),
+            }
+            if self._frames is not None:
+                info["hours"] = round(float(self._frames[pool].sum()) / FRAME_RATE_HZ / 3600, 3)
+            out["sources"][name] = info
+        return out
+
+
+def source_mix_report(dataset: PrecomputedTtsDataset) -> dict[str, Any]:
+    """Utterances / hours per source of a dataset (no weights needed; for logging)."""
+    frames: dict[str, int] = defaultdict(int)
+    for ex in dataset.examples:
+        frames[ex.source] += ex.frames
+    total = sum(frames.values()) or 1
+    return {
+        (k or "<missing>"): {
+            "utterances": int(dataset.stats.sources[k]),
+            "hours": round(v / FRAME_RATE_HZ / 3600, 3),
+            "hours_share": round(v / total, 6),
+        }
+        for k, v in sorted(frames.items())
+    }
+
+
 # --------------------------------------------------------------------------- sampler
 
 
@@ -424,6 +577,7 @@ class LengthBucketBatchSampler:
         rank: int = 0,
         world_size: int = 1,
         bucket_size_multiplier: int = 50,
+        mixer: SourceMixer | None = None,
     ) -> None:
         if not lengths:
             raise ValueError("dataset is empty")
@@ -436,14 +590,23 @@ class LengthBucketBatchSampler:
         self.world_size = int(world_size)
         self.chunk = self.batch_size * max(1, int(bucket_size_multiplier))
         self.epoch = 0
+        self.mixer = mixer
 
     def set_epoch(self, epoch: int) -> None:
         self.epoch = int(epoch)
 
+    def _epoch_size(self) -> int:
+        return self.mixer.samples_per_epoch if self.mixer is not None else len(self.lengths)
+
     def _all_batches(self) -> list[list[int]]:
-        n = len(self.lengths)
         rng = np.random.default_rng([self.seed, self.epoch, 7919])
-        order = rng.permutation(n) if self.shuffle else np.arange(n)
+        if self.mixer is None:
+            n = len(self.lengths)
+            order = rng.permutation(n) if self.shuffle else np.arange(n)
+        else:  # the epoch's multiset of indices, then the same bucketing as below
+            pool = self.mixer.indices(self.epoch)
+            n = len(pool)
+            order = pool[rng.permutation(n)] if self.shuffle else pool
         batches: list[list[int]] = []
         for start in range(0, n, self.chunk):
             chunk = order[start : start + self.chunk]
@@ -466,7 +629,7 @@ class LengthBucketBatchSampler:
             yield [(i, self.epoch) for i in batch]
 
     def __len__(self) -> int:
-        n = len(self.lengths)
+        n = self._epoch_size()
         total = 0
         for start in range(0, n, self.chunk):
             size = min(self.chunk, n - start)
@@ -503,6 +666,9 @@ def build_train_data(
     ref_fallback: str = "drop",
     bucket_size_multiplier: int = 50,
     seed: int = 0,
+    source_weights: Mapping[str, float] | None = None,
+    source_key: str = "source",
+    samples_per_epoch: int | None = None,
 ) -> TrainData:
     """Data factory for ``data.target`` (see the module docstring).
 
@@ -510,6 +676,9 @@ def build_train_data(
     Or ``manifest`` (merged JSONL) with ``latents_dir`` / ``speaker_dir``.
     ``silence_latent``: ``auto`` (VAE mu of silence, computed once and cached), a ``.npy``
     path, or ``null`` (only with ``pad_silence_frames: 0``).
+    ``source_weights``: ``{source: weight}`` over the values of ``row[source_key]``
+    (normalised; every source in the data needs a weight, 0 drops it). ``null`` = no mixing.
+    ``samples_per_epoch``: utterances drawn per epoch when mixing (default: kept utterances).
     """
     from hojo_jp.train.model_builder import (
         HOJO_VAE_SHA256,
@@ -576,12 +745,45 @@ def build_train_data(
         silence_latent=sil,
         ref_fallback=ref_fallback,
         seed=seed,
+        source_key=source_key,
     )
     lengths = ds.lengths()
+    mixer = make_source_mixer(ds, source_weights, samples_per_epoch=samples_per_epoch, seed=seed)
 
     def sampler_factory(batch_size: int, **kw: Any) -> LengthBucketBatchSampler:
         return LengthBucketBatchSampler(
-            lengths, batch_size, bucket_size_multiplier=bucket_size_multiplier, **kw
+            lengths,
+            batch_size,
+            bucket_size_multiplier=bucket_size_multiplier,
+            mixer=mixer,
+            **kw,
         )
 
     return TrainData(dataset=ds, collate_fn=ds.collate, batch_sampler_factory=sampler_factory)
+
+
+def make_source_mixer(
+    dataset: PrecomputedTtsDataset,
+    source_weights: Mapping[str, float] | None,
+    *,
+    samples_per_epoch: int | None = None,
+    seed: int = 0,
+) -> SourceMixer | None:
+    """Log the per-source makeup and build the mixer (``None`` without ``source_weights``)."""
+    report = source_mix_report(dataset)
+    if source_weights is None:
+        if samples_per_epoch is not None:
+            raise ValueError("samples_per_epoch needs source_weights")
+        if len(report) > 1 or "<missing>" not in report:
+            logger.info("sources (no mixing): {}", report)
+        return None
+    mixer = SourceMixer(
+        dataset.sources(),
+        source_weights,
+        samples_per_epoch=samples_per_epoch,
+        seed=seed,
+        frames=[ex.frames for ex in dataset.examples],
+    )
+    dataset.stats.mixing = mixer.summary()
+    logger.info("source mixing: {}", dataset.stats.mixing)
+    return mixer

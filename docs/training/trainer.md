@@ -5,6 +5,7 @@ Hojo-TTS-Light V2 の日本語継続学習で使う、loss の中身に依存し
 
 - 入口: `python -m hojo_jp.train --config configs/train/<name>.yaml [--override a.b=c ...] [--resume auto|none|<path>]`
 - 動く例: `configs/train/dummy.yaml`（小さなダミーモデル。CPU で数秒、重みのダウンロード不要）
+- J1 本番の手順: [j1_prod.md](j1_prod.md)
 - Hojo 用のひな形: `configs/train/hojo_j0.template.yaml`（model / loss / data の target は未実装の仮の名前。各担当の実装がそろったら差し替える）
 - テスト: `uv run --no-sync pytest tests/train -q`（CPU のみ、約 5 秒）
 

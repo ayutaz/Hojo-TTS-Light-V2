@@ -12,7 +12,9 @@ from hojo_jp.train.params import match_any
 REPO = Path(__file__).resolve().parents[2]
 
 
-@pytest.mark.parametrize("name", ["j1_smoke.yaml", "j1_base.yaml"])
+@pytest.mark.parametrize(
+    "name", ["j1_smoke.yaml", "j1_base.yaml", "j1_prod.yaml", "j1_prod_k10.yaml"]
+)
 def test_j1_config_parses(name: str) -> None:
     cfg = load_config(REPO / "configs" / "train" / name, ["data.kwargs.data_dir=/x"])
     assert cfg.model.target == "hojo_jp.train.model_builder:build_online_tts_model"

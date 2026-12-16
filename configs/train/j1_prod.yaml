@@ -1,0 +1,132 @@
+# J1 本番（RTX 4090 24GB）: t サンプル数 K=4、batch 16、120k step（1,000h で約 2.56 epoch）。
+#   K は config ではなく環境変数 TTS_AUDIO_DIFFUSION_NUM_TIME_SAMPLES=4 で決まる（上流の
+#   modeling.py が import 時に読む）。ジョブ scripts/vast_jobs/p2_train_j1.sh が設定する。
+#   DATA_DIR=/workspace/data/j1 RUN_NAME=j1_prod bash scripts/vast_jobs/p2_train_j1.sh
+# 手順と数値の根拠: docs/training/j1_prod.md
+#   1,000h / 平均 4.8 s ≈ 75 万発話。batch 16 → 1 epoch ≈ 46,900 step。80 発話/秒で 1 epoch ≈ 2.6 h。
+# 評価: 500 step ごとに 30 文 × 2 条件（D 案入力・原文入力）、5,000 step ごとと最後に 120 文すべて。
+device: auto
+
+run:
+  output_dir: outputs/train/j1_prod
+  seed: 1234
+  max_steps: 120000
+  log_every: 20
+
+model:
+  target: hojo_jp.train.model_builder:build_online_tts_model
+  kwargs:
+    hf_dir: null                 # null: $HOJO_TTS_HF_DIR or the pinned HF revision
+    tokenizer_extension: true    # 43 kana, vocab 16428 (ADR-003); cached package
+    init_strategy: related
+    max_seq_len: 2048
+    dtype: fp32
+
+loss:
+  target: hojo_jp.train.losses:FlowMatchingStopLoss
+  kwargs: {cfg_strength: 0.0, dt: 0.0, drop_truncated_stop: true}
+
+data:
+  target: hojo_jp.train.datasets:build_train_data
+  kwargs:
+    data_dir: /workspace/data/j1   # pipeline output (latents/ speaker/ manifest/ text/ splits/)
+    hf_dir: null                   # must resolve to the same package as model.kwargs
+    tokenizer_extension: true
+    init_strategy: related
+    style: D                       # ADR-002
+    split: train
+    max_seq_len: 2048
+    min_target_frames: 13          # ~1 s
+    max_target_frames: 300         # 24 s incl. silence; longer utterances are dropped, not cut
+    max_ref_frames: 125            # 10 s of reference latents
+    pad_silence_frames: 6          # 0.48 s of VAE silence mu; stop after the silence
+    silence_latent: auto
+    ref_fallback: drop             # utterances without another one in their voice cluster
+    bucket_size_multiplier: 50
+    seed: 1234
+    # 混合比（source ごとの重み）。null は今の動作（全行を 1 epoch に 1 回）。例:
+    #   source_weights: {gol: 0.4, jsut: 0.1, jvs: 0.1, reazon: 0.4}
+    source_weights: null
+    source_key: source
+    samples_per_epoch: null
+  batch_size: 16                 # K=4: 18-21 GB (EXP-003)
+  num_workers: 4
+  drop_last: true
+
+optim:
+  lr: 3.0e-5
+  betas: [0.9, 0.95]
+  eps: 1.0e-8
+  weight_decay: 0.01
+  grad_clip: 1.0
+  grad_accum_steps: 1
+
+scheduler:
+  name: cosine
+  warmup_steps: 1200             # 1% (paper sec. 3.2); required
+  min_lr_ratio: 0.1
+  total_steps: 120000            # fixed so that a resume with another max_steps keeps the curve
+
+params:
+  default_trainable: true
+  rules:
+    # The VAE is listed as lm.wav_encoder.* (shared with the LM wrapper); audio_head is unused.
+    - match: ["lm.wav_encoder.*", "wav_encoder.*", "speaker_encoder.*", "audio_head.*"]
+      trainable: false
+      note: frozen VAE / ECAPA (latents and embeddings are precomputed) and the unused head
+    - match: ["re:.*norm.*", "re:.*\\.bias"]
+      weight_decay: 0.0
+  eval_modules: ["wav_encoder", "lm.wav_encoder", "speaker_encoder"]
+
+precision:
+  mode: bf16                     # LM in bf16 autocast; DiT runs in fp32 outside autocast
+  master_dtype: fp32             # ADR-004
+  model_dtype: keep
+
+nonfinite:
+  max_consecutive: 10
+
+update_guard:
+  min_moved_ratio: 0.5
+  patience: 3
+  action: stop
+
+checkpoint:
+  every: 1000                    # 1 個 1.9 GB。HF の private repo に退避する（ADR-005）
+  keep_last: 3
+  model_state: trainable
+  resume: auto
+
+log:
+  tensorboard: false
+  wandb: false
+  module_stats_every: 500
+  module_groups:
+    text_embedding: ["lm.model.embed_tokens.*"]
+    lm_layers: ["lm.model.layers.*", "lm.model.norm.*"]
+    audio_in: ["vae_to_lm.*", "vae_input_norm.*"]
+    lm_speaker_linear: ["lm_speaker_linear.*"]
+    dit: ["audio_diffusion_head.*"]
+    stop_head: ["stop_predictor.*"]
+
+eval:
+  every: 500
+  at_end: true
+  hooks:
+    - target: hojo_jp.train.tts_eval:ReadingCerEvalHook
+      kwargs:
+        eval_set: data/eval/hojo_ja_cat_v1_D.json
+        conditions:
+          - {name: D, input: synth_text}     # 学習と同じ D 案入力
+          - {name: raw, input: text}         # 原文入力
+        reference_audio: /workspace/ref_ja_tsukuyomi.wav
+        asr: {backend: hf_whisper, model: kotoba-whisper-v2.0, device: cuda, max_new_tokens: 128}
+        asr_offload: true          # ASR は評価の間だけ GPU に載せ、終わったら CPU に戻す
+        asr_batch_size: 16
+        reading_converter: pyopenjtalk_cutetts
+        diffusion_steps: 1
+        seed: 42
+        quick_per_category: 5      # 通常の評価は各カテゴリ 5 文（6 カテゴリ × 5 = 30 文/条件）
+        full_every: 5000           # この倍数の step と最後は 120 文すべて
+        save_audio: 4              # 条件ごとに保存する音声の数（<run>/eval/step-*/audio/、git に入れない）
+        max_audio_seconds: 20      # 停止しないときの上限は 2 倍の 40 秒（上流の生成長の見積もり）

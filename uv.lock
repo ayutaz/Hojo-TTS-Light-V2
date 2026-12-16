@@ -1161,7 +1161,7 @@ requires-dist = [
     { name = "peft", specifier = "==0.19.1" },
     { name = "psutil", marker = "extra == 'eval'" },
     { name = "pyarrow", marker = "extra == 'train'", specifier = "<26" },
-    { name = "pymecari", marker = "python_full_version >= '3.11' and extra == 'jp'", git = "https://github.com/ayutaz/pymecari?rev=e0b0e551ab8611eb9be21fe48e73a51355840b31" },
+    { name = "pymecari", marker = "python_full_version >= '3.11' and extra == 'jp'", specifier = "==0.1.0" },
     { name = "pyopenjtalk-plus", marker = "extra == 'eval'", specifier = ">=0.4,<1" },
     { name = "pyyaml", marker = "extra == 'eval'" },
     { name = "regex", marker = "extra == 'eval'" },
@@ -2717,8 +2717,17 @@ wheels = [
 
 [[package]]
 name = "pymecari"
-version = "0.0.1.dev60+ge0b0e551a"
-source = { git = "https://github.com/ayutaz/pymecari?rev=e0b0e551ab8611eb9be21fe48e73a51355840b31#e0b0e551ab8611eb9be21fe48e73a51355840b31" }
+version = "0.1.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/bc/52/cd77e88c1e627bf2f32dd64374c67262ba39c92a13e95219038241e7a385/pymecari-0.1.0.tar.gz", hash = "sha256:06a7ad3fb66fc83b8670dc96d9a6c4cabe11ddf1321c1305c957ee6a9519ce35", size = 1277305, upload-time = "2026-12-16T13:56:09.158Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/44/f5/8e021f94c8a7cdd2473575d0463371dfcc7bb6e6c4dc731ce5c403ddfb92/pymecari-0.1.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:d69bd335ce70e05af7d568b5a4a6f5e39d876d5be6434b2c63156e57af658759", size = 2117429, upload-time = "2026-12-16T13:55:59.587Z" },
+    { url = "https://files.pythonhosted.org/packages/95/22/c515e36416056a055ef65f796914f6dd95b5dde94b2eecaff123c6844b63/pymecari-0.1.0-py3-none-macosx_11_0_x86_64.whl", hash = "sha256:c92f499f981f839ce90922990632bc5dcef8daf569c02ac36fd7138fd6ec2dd1", size = 2255943, upload-time = "2026-12-16T13:56:01.339Z" },
+    { url = "https://files.pythonhosted.org/packages/e9/de/cee751abb0ca0b3f58a17c429097a8fbbffb5cdb043924e5cf30a9d30d19/pymecari-0.1.0-py3-none-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:3940cfcb4b81ce2f510d5039100e5c1e7a2825511a9f118fa26fc4cef134cd73", size = 2369907, upload-time = "2026-12-16T13:56:02.908Z" },
+    { url = "https://files.pythonhosted.org/packages/0d/b8/b79489d69cf46a18c6d25962cde1de3623e503bb7e5c03dbbb553c3b8fed/pymecari-0.1.0-py3-none-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:ea910c38226cfc0455ac3296265b600a4672560f3074f1d2a3b15a196f2f6979", size = 2393672, upload-time = "2026-12-16T13:56:04.777Z" },
+    { url = "https://files.pythonhosted.org/packages/02/71/1bf36d45f8013e222f5f8ba31099e633af7bbcbb5dcab2073757ad584c1d/pymecari-0.1.0-py3-none-win_amd64.whl", hash = "sha256:f8727af9d46fc7f2df6191fe97e5a0bf1579372c1860f98ed01d2caf91c8ccc2", size = 2315881, upload-time = "2026-12-16T13:56:06.279Z" },
+    { url = "https://files.pythonhosted.org/packages/29/6f/07699070f321e40ac9f96396faee1b802973730a26227d13547bf6c101df/pymecari-0.1.0-py3-none-win_arm64.whl", hash = "sha256:d040b878bcbf9c34b5f9c5053b5283a2e3c4ad78296d1000cb0c4f1fbe8aaa4a", size = 2180353, upload-time = "2026-12-16T13:56:07.628Z" },
+]
 
 [[package]]
 name = "pyopenjtalk-plus"

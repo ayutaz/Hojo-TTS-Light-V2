@@ -23,7 +23,7 @@ empty; training would drop it), ``bad_json`` / ``missing_id`` / ``missing_text``
 ``duplicate_id`` (input problems).
 
 Resume: ids already in the output or the failures file are skipped (a cut-off last line
-is removed first). Workers: one Mecari model per process (``--workers``, default all CPUs).
+is removed first). Workers: one Mecari model per process (``--workers``, default min(CPUs, 32)).
 
 ``eval-set``: set ``synth_text`` (the model input) of every item of an evaluation set
 (``eval_sets/*.json``) to its rendering in one style; ``text`` stays the scored sentence and
@@ -135,6 +135,8 @@ def _analyse_one(fe: MecariFrontend, job: _Job, style: Style) -> _Result:
 def _fail(job: _Job, reason: str, error: str | None = None) -> str:
     return _dumps({"utterance_id": job.uid, "text_raw": job.text, "reason": reason, "error": error})
 
+
+MAX_DEFAULT_WORKERS = 32
 
 # --------------------------------------------------------------------------- workers
 
@@ -310,7 +312,10 @@ def run_batch(
     inp, out = Path(input_path), Path(output_path)
     fail = Path(failures_path) if failures_path else out.with_name(out.name + ".failures.jsonl")
     st = Style(style)
-    n_workers = (os.cpu_count() or 1) if workers is None else max(0, workers)
+    # Each worker loads its own Mecari model. On a 384-CPU Vast host one worker per CPU
+    # lost every worker and hung the pool (2026-12-16), so the default is capped.
+    default_workers = min(os.cpu_count() or 1, MAX_DEFAULT_WORKERS)
+    n_workers = default_workers if workers is None else max(0, workers)
     stats = BatchStats(str(inp), str(out), str(fail), st.value, n_workers, readings)
     out.parent.mkdir(parents=True, exist_ok=True)
     fail.parent.mkdir(parents=True, exist_ok=True)
@@ -444,7 +449,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     j.add_argument("--failures", default=None, help="default: <output>.failures.jsonl")
     j.add_argument("--summary", default=None, help="default: <output>.summary.json")
-    j.add_argument("--workers", type=int, default=None, help="default: all CPUs; 0 = in-process")
+    j.add_argument("--workers", type=int, default=None, help="default: min(CPUs, 32); 0 = in-process")
     j.add_argument("--chunk-size", type=int, default=256)
 
     e = sub.add_parser("eval-set", help="replace the text of an evaluation set by a style")

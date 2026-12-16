@@ -1,8 +1,8 @@
-# 現在の状況（2026-12-16 更新）
+# 現在の状況（2026-12-17 更新）
 
 ## いまの段階
 
-Phase 0（調査・設計）と Phase 1 の GPU smoke が終わった。学習・前処理・評価の基盤は、4090 で動くことを確かめた。次は本番データの取り込み（Phase 2）。Vast.ai の費用は累計 $0.73、稼働中のインスタンスは 0（台帳: docs/costs/ledger.jsonl）。
+Phase 2 の本番データの取り込み（708 時間）が終わり、J1 本番の学習を H100 で回している（run `j1_prod`、instance 66223651、120k step、2,000 step ごとに読み CER を評価）。t サンプル数 10 との比較（`j1_k10`、10k step）を 4090（instance 66241976）で並行して回す。Vast.ai の費用は累計 約 $13（概算、台帳: docs/costs/ledger.jsonl）。
 
 ## 完了したこと
 
@@ -23,13 +23,14 @@ Phase 0（調査・設計）と Phase 1 の GPU smoke が終わった。学習�
 | GPU 推論とベースライン（EXP-001） | 4090 で RTF 0.055、初回音声 7.8ms。評価セットの読み CER は原文 66.1%、D 案 86.1% | experiments/EXP-001-baseline-gpu.md |
 | 前処理ベンチ（EXP-002） | 1 台で入力 1 時間あたり 32 秒（高速化前 288 秒）。採用率は時間で 69% | experiments/EXP-002-preprocess-bench.md |
 | 学習 smoke（EXP-003） | t サンプル 4・batch 16 で 18〜21GB、約 80 発話/秒。1,000 step を完走 | experiments/EXP-003-j1-train-smoke.md |
+| 本番データの取り込み（EXP-004） | gol 293h・moe 218h・Emilia-YODAS 179h・CV 9h・JSUT 9h（計 708h、43.5 万発話）。4090 × 9 台で約 2.5 時間、約 $12 | experiments/EXP-004-p2-ingest.md |
 | 実装 | uv・CI、Vast.ai CLI、Mecari 前処理と一括解析、tokenizer 拡張、学習ループ、HF・ONNX への書き戻し、データ取得と前処理、評価 | architecture/、training/、datasets/、evaluation/、deployment/ |
 
 ## 次に行うこと
 
-1. 本番データの取り込み: gol（約 400 時間を目標）と読み上げ系を、4090 × 4 台で並列に前処理する（約 2〜3 時間、$5 前後）。tar を落としながら処理して消す流れをジョブに組み込む。
-2. テキストの Mecari 解析を Mac で行い、`text/` を送る（Linux では pymecari をビルドできない。EXP-002）。
-3. J1 本番: 500 step ごとに EXP-001 と同じ 4 条件で評価する。t サンプル 4 と 10 を比べる。
+1. J1 本番の経過を見る: `python -m tools.vast logs 66223651 --session j1`。評価は `/workspace/runs/j1_prod/eval_reading.jsonl`。終わったら checkpoint と評価を pull し、EXP-005 にまとめる。
+2. t サンプル数 4 と 10 の比較（10k step の full 評価どうし）: docs/training/j1_prod.md。
+3. gol の取得に失敗した約 30 ゲームの取り直しと JVS の追加（EXP-004）。
 4. CuteTTS-jp 互換の 600 文評価（所在の確認待ち。無ければ seed 20260903 で再構築する）。
 
 ## 利用者に確認中・依頼中のこと
@@ -40,8 +41,10 @@ Phase 0（調査・設計）と Phase 1 の GPU smoke が終わった。学習�
 
 ## 環境メモ
 
-- Mac: M4 Max、64GB、ディスク空き約 15GB。Python 環境はリポジトリの `.venv`（`uv sync --group dev`）。
+- Mac: M4 Max、64GB、ディスク空き約 18GB。Python 環境はリポジトリの `.venv`（`uv sync --group dev`）。
 - 公開重み: `~/.cache/huggingface/hub/models--HojoAI--Hojo-TTS-Light-V2/snapshots/5a9774bb89cbcadddb37b85b3ce5b0c111aa2eb3/`
 - Vast.ai: キーは `.env` から `~/.config/vastai/vast_api_key` に設定済み。SSH 鍵は登録済み。操作は label `hojo-v2-` のインスタンスだけ。下り 1Gbps 以上（大量取得は 2Gbps 以上）のホストを選ぶ。
 - Vast での手順: `python -m tools.vast run --session <名前> <id> -- bash scripts/vast_jobs/<job>.sh`（`--session` は id より前）。転送は tar over ssh（rsync は案内文で壊れる）。
-- Linux の pymecari: Ubuntu 22.04 の clang 14・15 ではビルドできない。clang 16 以上が要る。
+- pymecari: 0.1.0 から PyPI に manylinux の wheel がある。Vast でも `uv pip install pymecari==0.1.0` で使え、Mecari 解析はインスタンス上で行う（scripts/vast_jobs/p2_mecari_remote.sh）。
+- HF の回数制限（429）はアカウント単位。多数の台で 1 ファイルずつ resolve しない（EXP-004）。
+- 台をまたぐ転送は Mac 経由（`tools.vast relay`、3〜8 MB/s）。

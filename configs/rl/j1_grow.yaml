@@ -1,0 +1,167 @@
+# Phase 5 Stop-Aware GROW RL（H100 80GB 1 枚）。J1 の最終 checkpoint から始める。
+#   DATA_DIR=/workspace/data/p2/merged INIT=/workspace/runs/j1_prod/checkpoints/step-00120000.pt \
+#     RUN_NAME=rl_grow bash scripts/vast_jobs/p5_rl_grow.sh
+# 手順・既定値の理由・時間の見積もり: docs/training/rl.md
+# 1 step = 8 プロンプト × G=8 = 64 候補（ロールアウト → 復号 → ASR・ECAPA → 報酬 → 学習）。
+# 1,500 step で 12,000 プロンプト・96,000 候補。H100 で約 6〜9 秒/step → 学習 2.5〜3.8 時間＋評価。
+device: auto
+
+run:
+  output_dir: outputs/rl/rl_grow
+  seed: 2026
+  max_steps: 1500
+  log_every: 5
+
+model:
+  target: hojo_jp.rl.model:build_policy_model
+  kwargs:
+    init: /workspace/runs/j1_prod/checkpoints/step-00120000.pt   # J1 の最終 checkpoint（ジョブの INIT で上書き）
+    hf_dir: null                 # null: $HOJO_TTS_HF_DIR。書き出したパッケージから始めるときはジョブが書き換える
+    tokenizer_extension: true    # J1 と同じ 43 字の拡張（ADR-003）
+    init_strategy: related
+    max_seq_len: 2048
+    dtype: fp32
+
+loss:
+  target: hojo_jp.rl.loss:StopAwareGrowLoss
+  kwargs:
+    beta_w2: 1.0                 # 参照モデル（凍結した J1）との速度の二乗差（式 8 の β_W2）
+    lambda_stop: 1.0             # フレーム単位の stop 教師（SFT の stop loss と同じ重み）
+    lambda_grow: 1.0
+    time_samples: 4              # 1 フレームあたりの t の数（J1 の K=4 と同じ）
+    cfg_strength: 0.0            # ADR-007: FM は dt=0・cfg=0 で評価する
+    dt: 0.0
+    reading_converter: pyopenjtalk_cutetts   # 評価と同じ読み CER の単位（ひらがな）
+    sim_reference: stored        # speaker/ の ECAPA（参照発話のもの）と比べる
+    log_rollouts_every: 20       # <run>/rl_rollouts.jsonl に 2 プロンプト分の候補を残す
+    log_rollouts_prompts: 2
+    rollout:
+      group_size: 8              # G
+      diffusion_steps: 1         # 評価と同じ（蒸留版 1 step、ω は パッケージの 2.0）
+      stop_threshold: 0.3        # 評価フックと同じ
+      batch_prompts: true        # 8×8=64 行を 1 本の AR で回す（左詰め）
+      autocast: false            # 評価と同じ fp32
+    reward:
+      lambda_cer: 1.0
+      lambda_sim: 0.5
+      lambda_end: 1.0
+      lambda_ins: 1.0
+      lambda_miss: 1.0
+      lambda_over: 0.5
+      lambda_nostop: 0.5         # 論文外。0 で論文どおり
+      tail_window: 8             # K（読みの文字数、約 1 秒）
+      body_cer_max: 0.1          # C の「ほぼ一致」
+      grace_s: 0.7               # g（J1 は文末に 0.48 秒の無音を出してから止まる）
+      stop_pad_s: 0.48
+      adv_clip: 3.0
+    asr:                         # 評価（kotoba-whisper-v2.0、whisper-large-v3）とは別のモデル
+      backend: faster_whisper
+      model: large-v3-turbo
+      device: cuda
+      compute_type: float16
+      beam_size: 1
+      word_timestamps: true
+
+data:
+  target: hojo_jp.rl.data:build_prompt_data
+  kwargs:
+    data_dir: /workspace/data/p2/merged   # ジョブの DATA_DIR で上書き
+    hf_dir: null                 # model.kwargs と同じパッケージに解決されること
+    tokenizer_extension: true
+    init_strategy: related
+    style: D
+    split: train
+    max_seq_len: 2048
+    min_target_frames: 25        # 2 秒
+    max_target_frames: 200       # 16 秒（長い文の停止を学ばせたいので J1 の分布の上側も残す）
+    max_ref_frames: 125          # 10 秒
+    min_ref_frames: 25
+    ref_fallback: drop
+    reward_text_key: text_raw
+    max_text_asr_cer: 0.2        # 台本と実際の発話が食い違う行（asr_text と比べる）を除く
+    max_prompts: 50000
+    budget_ratio: 1.6            # 生成の上限 = ceil(正解フレーム数 × 1.6) + 12
+    budget_extra: 12
+    bucket_size_multiplier: 20
+    seed: 2026
+  batch_size: 8                  # プロンプト数（× G = 64 候補）
+  num_workers: 2
+  drop_last: true
+
+optim:
+  lr: 5.0e-6                     # J1 の最終 LR（3e-6）と同程度。自分の生成を目標にするので小さく
+  betas: [0.9, 0.95]
+  eps: 1.0e-8
+  weight_decay: 0.01
+  grad_clip: 1.0
+  grad_accum_steps: 1
+
+scheduler:
+  name: constant
+  warmup_steps: 30               # 2%
+  total_steps: 1500
+
+params:
+  default_trainable: true
+  rules:
+    - match: ["lm.wav_encoder.*", "wav_encoder.*", "speaker_encoder.*", "audio_head.*"]
+      trainable: false
+      note: frozen VAE / ECAPA and the unused head (as J1)
+    - match: ["lm.model.embed_tokens.*"]
+      trainable: false
+      note: RL does not move the token embeddings (LR is too small to move unused rows anyway)
+    - match: ["re:.*norm.*", "re:.*\\.bias"]
+      weight_decay: 0.0
+  eval_modules: ["wav_encoder", "lm.wav_encoder", "speaker_encoder"]
+
+precision:
+  mode: bf16                     # 学習の forward は J1 と同じ（DiT は fp32）。ロールアウトは fp32
+  master_dtype: fp32
+  model_dtype: keep
+
+nonfinite:
+  max_consecutive: 10
+
+update_guard:
+  min_moved_ratio: 0.5
+  patience: 3
+  action: warn                   # LR が小さいので止めずに記録だけ
+
+checkpoint:
+  every: 250                     # 1 個 約 1.7 GB
+  keep_last: 3
+  model_state: trainable
+  resume: auto
+
+log:
+  tensorboard: false
+  wandb: false
+  module_stats_every: 50
+  module_groups:
+    lm_layers: ["lm.model.layers.*", "lm.model.norm.*"]
+    audio_in: ["vae_to_lm.*", "vae_input_norm.*"]
+    lm_speaker_linear: ["lm_speaker_linear.*"]
+    dit: ["audio_diffusion_head.*"]
+    stop_head: ["stop_predictor.*"]
+
+eval:
+  every: 250
+  at_end: true
+  hooks:
+    - target: hojo_jp.train.tts_eval:ReadingCerEvalHook
+      kwargs:
+        eval_set: data/eval/hojo_ja_cat_v1_D.json
+        conditions:
+          - {name: D, input: synth_text}
+          - {name: raw, input: text}
+        reference_audio: /workspace/ref_ja_tsukuyomi.wav
+        asr: {backend: hf_whisper, model: kotoba-whisper-v2.0, device: cuda, max_new_tokens: 128}
+        asr_offload: true
+        asr_batch_size: 16
+        reading_converter: pyopenjtalk_cutetts
+        diffusion_steps: 1
+        seed: 42
+        quick_per_category: 5
+        full_every: 500            # 500 step ごとと最後は 120 文すべて（J1 の数字と比べる）
+        save_audio: 4
+        max_audio_seconds: 20

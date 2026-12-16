@@ -1,72 +1,99 @@
 # EXP-006 J1 の最終評価
 
-- 日付:
+- 日付: 2026-12-16
 - 目的: J1（K=4、120k step、708h）の最終モデルを、公開形式のパッケージで評価する。読み・未学習話者（実文と演技）・話者類似度・英中の維持・速さを、学習前と比べる。
 - 手順: [docs/evaluation/j1-final.md](../evaluation/j1-final.md)
-- Git Commit Hash:
-- 評価したパッケージ: `/workspace/export/j1_prod_step120000`（`hojo_jp_export.json` の sha256:          ）
+- Git Commit Hash: 学習 `9793ca6` 時点のコード、評価 `6fbe204`（評価一式）
+- 評価したパッケージ: `/workspace/export/j1_prod_step120000`（`scripts/vast_jobs/p2_j1_finish.sh` で書き出し。base から補ったのは凍結スカラー `speech_bias_factor`・`speech_scaling_factor` のみ）
 - 比較相手: base_ext（公開重み + 拡張 tokenizer）、public（公開重みそのもの）
-- GPU: H100（instance           ）、Mac: M4 Max（ONNX CPU、ORT 4 スレッド）
-- 費用:
-- 結果ディレクトリ（リポジトリ外）: H100 `/workspace/eval/j1_final_j1_prod_step120000`、Mac `~/hojo-vast-runs/j1_final/...`
+- GPU: H100 SXM（instance 66223651）。Mac の ONNX CPU は未計測（パッケージを Mac に送ってから `scripts/j1_final_eval_mac.sh`）。
+- 費用: J1 学習・評価を含む H100 約 7 時間で約 $17（概算、台帳 `p2j1`）
+- 結果ディレクトリ（リポジトリ外）: H100 `/workspace/eval/j1_final_j1_prod_step120000`、`/workspace/runs/j1_prod/final/`
 
 ## 結論
 
-1.
-2.
-3.
+1. **日本語の読みは学習できた。** つくよみちゃん参照・40 字分割で読み CER 5.5%（学習前 83.1%）。normal 3.0%、number 0.0%。120 文中 112 文で改善、悪化 1 文。
+2. **未学習話者への汎化が弱い。** FLEURS 話者を参照にすると停止の失敗 75.9%、読み CER 29.7%。同じ文でも参照をつくよみちゃんにすると 15.2%・9.4% に下がる（5 節）。VAE 再構成のせいではない。参照音声の声質・収録条件に対して停止が壊れる。
+3. **英語と中国語の能力を失った**（WER 0% → 99%、CER 1% → 102%）。日本語だけで学習したため。英中の replay（J2、docs/datasets/replay-en-zh.md）で対処する。
+4. 速さは学習前と同じ（H100 で RTF 0.11、初回音声 8ms）。
 
-## 1. 読み CER（hojo_ja_cat_v1、120 文、D 案入力）
+## 1. 読み CER（hojo_ja_cat_v1、120 文、D 案入力、参照 = つくよみちゃん）
 
 | system | 分割 | 読み CER（95% CI） | 表記 CER | normal | number | proper_noun | long | alnum_mixed | short | 停止の失敗 | 塊の停止の失敗 |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| j1 | 40 字 | | | | | | | | | | |
-| j1 | なし | | | | | | | | | | |
-| base_ext | 40 字 | | | | | | | | | | |
-| 参考: 学習中（step 80k、fp32 offline、分割なし） | なし | 5.3% | | | | | | | | 5.8% | — |
-| 参考: `p2_j1_finish.sh`（step 120k、fp32 offline） | なし / 40 字 | | | | | | | | | | |
+| j1 | 40 字 | **5.5%（2.7〜8.8%）** | 8.1% | 3.0% | 0.0% | 3.9% | 8.2% | 7.5% | 10.5% | 3.3% | 2.3% |
+| j1 | なし | 9.4%（6.0〜13.4%） | 11.9% | 3.0% | 0.0% | 3.9% | 31.7% | 7.5% | 10.5% | 13.3% | — |
+| base_ext | 40 字 | 83.1%（78.8〜87.4%） | 106.8% | 88.4% | 85.1% | 84.6% | 89.5% | 93.0% | 57.0% | 5.8% | 4.0% |
+| 参考: 学習中（step 80k、fp32 offline、分割なし） | なし | 5.3% | | 0.3% | 0.4% | 2.7% | 6.9% | 7.7% | 14.0% | 5.8% | — |
+| 参考: `p2_j1_finish.sh`（step 120k、fp32 offline） | なし | 9.3%（5.9〜13.3%） | | 0.0% | 0.2% | 6.1% | 28.5% | 10.5% | 10.5% | 15.0% | — |
+| 参考: `p2_j1_finish.sh`（step 120k、fp32 offline） | 40 字 | 4.9%（2.2〜8.3%） | | 0.0% | 0.2% | 6.1% | 2.3% | 10.5% | 10.5% | 4.2% | 2.9% |
 
-j1 − base_ext（対応あり、40 字）: 差 　　pt [　　,　　]
+j1 − base_ext（対応あり、40 字）: 差 −77.7pt [−82.6, −72.5]、悪化 1・改善 112・同じ 6。
 
-## 2. 未学習話者 zero-shot（参照 = 同じ話者の別発話）
+- short の 10.5% のうち 2〜3 文は採点の癖（句点の無い「そうですね」「え?」を pyopenjtalk がフィラーにして読みが空になる。CuteTTS-jp と同じ採点なので変えない）。
+- 学習中の途中評価（分割なし）は step 80k 以降 5.3〜9.0% を行き来した。長い文と停止の失敗が値を決めている。
 
-| セット | system | n | 読み CER（95% CI） | 表記 CER | SIM wavlm_sv（95% CI） | SIM wavlm_ecapa | 停止の失敗 |
-|---|---|---:|---|---|---|---|---|
-| FLEURS ja test | gt（VAE 再構成） | | | | | | — |
-| FLEURS ja test | j1 | | | | | | |
-| FLEURS ja test | base_ext | | | | | | |
-| gol held-out | gt（VAE 再構成） | | | | | | — |
-| gol held-out | j1 | | | | | | |
-| gol held-out | base_ext | | | | | | |
+## 2. 未学習話者 zero-shot（参照 = 同じ話者の別発話、40 字分割）
 
-- FLEURS の疑似話者: クラスタ数　　、2 件以上のクラスタ　　、閾値 0.75（`build_info.json`）
-- gol: ゲーム数　　、話者数　　
-- j1 − base_ext（対応あり）: FLEURS SIM 　　、gol SIM 　　、FLEURS 読み CER 　　、gol 読み CER 　　
+| セット | system | n | 読み CER（95% CI） | 表記 CER | SIM wavlm_sv（95% CI） | 停止の失敗 |
+|---|---|---:|---|---|---|---|
+| FLEURS ja test | gt（VAE 再構成） | 158 | 4.8%（3.8〜6.0%） | 6.8% | 0.964（0.960〜0.967） | — |
+| FLEURS ja test | j1 | 158 | 29.7%（26.0〜33.4%） | 33.0% | 0.878（0.867〜0.889） | 75.9% |
+| FLEURS ja test | base_ext | 158 | 88.3%（86.5〜90.1%） | 99.8% | 0.946（0.943〜0.950） | 8.9% |
+| gol held-out | gt（VAE 再構成） | 4 | 0.8% | 1.9% | 0.918 | — |
+| gol held-out | j1 | 4 | 32.5%（3.0〜61.9%） | 34.5% | 0.624（0.419〜0.830） | 50.0% |
+| gol held-out | base_ext | 4 | 90.3% | 95.6% | 0.920 | 50.0% |
+
+- FLEURS の疑似話者: 28 クラスタ（閾値 0.75）。gol held-out は test split に 4 件しか残らず、参考値。
+- j1 − base_ext（対応あり）: FLEURS 読み CER −58.5pt、FLEURS SIM −0.068 [−0.079, −0.057]。
+- base_ext の SIM が高いのは、読めない音声でも参照の声質をよく写すため。j1 は止まらずに無音や崩れた音声を続ける区間が SIM を下げている。
 
 ## 3. 英語・中国語の維持（EXP-022）
 
-| 言語 | 指標 | public（95% CI） | j1（95% CI） | j1 − public（対応あり、95% CI） | n |
+| 言語 | 指標 | public（95% CI） | j1（95% CI） | j1 − public（対応あり） | n |
 |---|---|---|---|---|---:|
-| 英語 | WER（whisper-large-v3） | | | | 41 |
-| 中国語 | CER（whisper-large-v3、zhconv:　） | | | | 35 |
+| 英語 | WER（whisper-large-v3） | 0.0% | 99.4%（98.7〜100.0%） | +99.4pt | 41 |
+| 中国語 | CER（whisper-large-v3、zhconv なし） | 0.9%（0.2〜1.7%） | 101.8%（98.5〜107.7%） | +100.9pt | 35 |
 
-## 4. 速さ
+## 4. 速さ（公式 CLI、1 文 1 プロセス、warm-up 後）
 
 | 経路 | system | 文 | RTF 中央値 | RTF p95 | 初回音声 中央値 | 初回音声 p95 | 登録 中央値 | 上限で停止 |
 |---|---|---|---|---|---|---|---|---|
-| CUDA `infer.py`（H100） | j1 | D 案 12 文 | | | | | | |
-| CUDA `infer.py`（H100） | base_ext | D 案 12 文 | | | | | | |
-| CUDA `infer.py`（H100） | public | 英 3 文 | | | | | | |
-| CUDA `infer.py`（H100） | j1 | 英 3 文 | | | | | | |
-| CPU `onnx/infer.py`（Mac） | j1 | D 案 12 文 | | | | | | |
-| CPU `onnx/infer.py`（Mac） | public | D 案 12 文 | | | | | | |
-| CPU `onnx/infer.py`（Mac） | j1 | 英 1 文 | | | | | | |
-| CPU `onnx/infer.py`（Mac） | public | 英 1 文 | | | | | | |
+| CUDA `infer.py`（H100） | j1 | D 案 12 文 | 0.111 | 0.137 | 8.0 ms | 16.2 ms | 12.5 ms | 1/12 |
+| CUDA `infer.py`（H100） | base_ext | D 案 12 文 | 0.107 | 0.119 | 7.6 ms | 8.3 ms | 12.4 ms | 1/12 |
+| CUDA `infer.py`（H100） | public | 英 3 文 | 0.115 | 0.122 | 7.9 ms | 11.2 ms | 13.6 ms | 0/3 |
+| CUDA `infer.py`（H100） | j1 | 英 3 文 | 0.107 | 0.109 | 7.6 ms | 7.7 ms | 12.5 ms | 2/3 |
+| CPU `onnx/infer.py`（Mac） | j1 | D 案 12 文 | 未計測 | | | | | |
 | 参考: EXP-001（4090、公開重み） | public | 英中日 15 文 | 0.0554 | | 7.8 ms | | | 0/15 |
 | 参考: EXP-000（Mac、公開重み） | public | 30 文 | 0.176（平均） | 0.191 | 66.0 ms | 73.5 ms | 336 ms（平均） | |
 
-計画の目標（plan.md 1 節）: GPU RTF 0.1 以下（最終 0.05）、GPU 初回音声 50ms 以下（最終 20ms）、CPU RTF 1.0 以下（最終 0.5）。
+- H100 の RTF が 4090（EXP-001）より遅いのは、学習・強化学習と GPU を分け合って測ったため。J1 と学習前の差は無い。
 
 ## 5. 失敗と原因
 
+### 5.1 未学習話者で止まらない（参照側の問題）
+
+FLEURS の 158 文で、参照音声だけを入れ替えた（j1、40 字分割）。
+
+| 参照音声 | 停止の失敗 | 読み CER |
+|---|---:|---:|
+| FLEURS の同じ話者の別発話（VAE 再構成） | 75.9% | 29.7% |
+| つくよみちゃん（実録音） | 15.2% | 9.4% |
+| つくよみちゃん（VAE で往復） | 16.5% | 10.8% |
+
+- VAE の往復では変わらないので、評価の作り方のせいではない。
+- 参照の長さとも関係しない（10 秒以下の参照で 79%、10〜15 秒で 58%）。
+- 停止の失敗は、文の終わりのあとも止まらずに生成を続けるもの（停止確率は最後まで 0）。書き起こしは最後まで正しい例も多い。
+- 学習データは演技音声（gol・moe）が中心で、16kHz 収録の読み上げの多話者（FLEURS）のような声をほとんど見ていない。参照の声質・収録条件の分布の外では、停止の判断が壊れると考えられる。
+- 同じ文で参照がつくよみちゃんでも 15% 失敗するのは、FLEURS の文（Wikipedia 由来、長く固有名詞が多い）の難しさ。120 文の評価セットでは 3.3%。
+
+### 5.2 長い文
+
+分割なしでは long の CER が 28〜32%（20 秒を超える発話を学習していない）。40 字分割で 2〜8% になる。推論は分割を前提にする（docs/evaluation/chunked-synthesis.md）。
+
 ## 6. 次の手
+
+1. 停止の頑健化: Stop-Aware GROW（docs/training/rl.md、J1 から実施中）で、学習データの多様な参照に対する停止を直接強化する。そのあと FLEURS の zero-shot を測り直す。
+2. 参照の多様化: 学習時に参照音声へ帯域制限（16kHz 相当）・雑音・残響を加える。読み上げの多話者データ（CV の追加、ReazonSpeech）を増やす。
+3. 英中の replay（J2）: 英中を各 7.5%（時間）混ぜて J1 から 30k step。
+4. Mac の ONNX CPU の速さを測る（`scripts/j1_final_eval_mac.sh`）。

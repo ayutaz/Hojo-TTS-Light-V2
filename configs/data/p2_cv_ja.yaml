@@ -1,0 +1,62 @@
+# Phase 2 取り込み: Common Voice ja v17（fsicoli ミラー、validated のうち音声のある train+dev+test）
+# 実行（Vast.ai、1 GPU を 3 プロセスで分ける。docs/datasets/p2-sources.md）:
+#   python -m tools.vast run --session p2-cv_ja <id> -- env CONFIG=configs/data/p2_cv_ja.yaml \
+#     OUT=/workspace/data/p2/cv_ja WORKERS=3 bash scripts/vast_jobs/p2_ingest_source.sh
+# 出力の manifest 行の dataset_id は "cv_ja"（学習の混合比はこの列で決める）。
+# 後処理（重複排除・声クラスタ・split）は全ソースを集めてから別に行う。
+# - このミラーの音声は train/dev/test/other/invalidated だけで、validated 124.3 h のうち音声が
+#   あるのは train 13.5 h + dev 8.3 h + test 8.9 h = 30.7 h（2026-12-16 に tsv で確認）。残り 93.7 h は無い。
+# - 低ビットレートの MP3（約 0.022 GB/h）で録音環境がばらつくので、DNSMOS と SNR を高めにする。
+#   「品質上位」は manifest の metrics（DNSMOS）で混合時に選ぶ。
+# - 評価用: test split（source_shard が "test::..."）は話者が train/dev と別なので学習に使わない。
+# - 話者は client_id のハッシュ。再識別をしない（CV の条件）。
+name: p2-cv_ja
+output_dir: /workspace/data/p2/cv_ja
+preprocessing_version: hojo-jp-p2
+source:
+  kind: source
+  target: hojo_jp.data.sources.stream:common_voice_ja
+  kwargs:
+    splits: [train, dev, test]
+    shard_by_tar: true                   # tar ごとの shard（ja は各 split 1 本なので 3 shard）
+    durations: true                      # clip_durations.tsv で期待秒数を埋める
+    select:
+      - {field: down_votes, max: 0, missing: keep}   # 反対票のある発話を落とす
+    accounting: {max_missing_ratio: 0.05}
+shard_size: 500
+batch_size: 128
+stages:
+  resample: {target_sample_rate: 24000, quality: kaiser_best, device: auto}
+  trim: {method: silero, threshold: 0.5, margin_sec: 0.15, backend: auto, device: auto, batch_size: 128}
+  loudness: {target_lufs: -23.0, max_peak_dbfs: -1.0, device: auto}
+  length: {min_sec: 1.0, max_sec: 15.0}
+  text:
+    analyzer: auto
+    max_seconds_per_char: 0.40
+    min_seconds_per_char: 0.04
+  quality:
+    dnsmos_auto_download: true
+    dnsmos_device: auto
+    dnsmos_backend: auto
+    dnsmos_batch_size: 16
+    min_dnsmos_ovrl: 3.0   # CV は雑音とマイクの質がばらつくので高め
+    min_wada_snr_db: 20.0
+  asr:
+    backend: transformers_whisper
+    model_id: kotoba-tech/kotoba-whisper-v2.0
+    device: auto
+    dtype: auto
+    batch_size: 16          # 1 GPU を 3 プロセスで分ける
+    max_cer: 0.15           # 読み CER。台本の朗読なので厳しめ
+    max_raw_cer: 0.25
+  features:
+    device: auto
+    vae_dir: /workspace/ckpt/Hojo-TTS-Light-V2/cuda/audio_vae
+    speaker_dir: /workspace/ckpt/Hojo-TTS-Light-V2/cuda/speaker_encoder
+    batch_size: 32
+    max_batch_seconds: 60.0
+writer: {latent_dtype: float16, speaker_dtype: float16}
+runtime:
+  num_threads: auto
+  cuda_memory_fraction: null
+  progress_every: 500

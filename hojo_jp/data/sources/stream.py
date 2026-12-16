@@ -24,7 +24,13 @@ from typing import IO, Any
 
 from hojo_jp.data.sources.accounting import AccountingOptions, ShardAccounting, ShardReport
 from hojo_jp.data.sources.audio import decode_audio
-from hojo_jp.data.sources.base import SHARD_POSITION_KEY, RawUtterance, SourceError
+from hojo_jp.data.sources.base import (
+    SHARD_POSITION_KEY,
+    RawUtterance,
+    SelectSpec,
+    SourceError,
+    as_select,
+)
 from hojo_jp.data.sources.http import HttpRangeFetcher, RangeFetcher, hf_resolve_url
 
 AUDIO_EXTS: frozenset[str] = frozenset({"mp3", "wav", "flac", "ogg", "opus"})
@@ -114,7 +120,7 @@ class EmiliaSource:
         repo_id: str = "amphion/Emilia-Dataset",
         revision: str = "main",
         shard_lister: Callable[[], list[str]] | None = None,
-        select: Select | None = None,
+        select: SelectSpec = None,
         accounting: AccountingOptions | None = None,
     ) -> None:
         if subset not in EMILIA_SUBSETS:
@@ -125,8 +131,8 @@ class EmiliaSource:
         self.revision = revision
         self.fetcher: RangeFetcher = fetcher if fetcher is not None else HttpRangeFetcher()
         self._lister = shard_lister
-        self.select = select
-        self.accounting = accounting or AccountingOptions()
+        self.select: Select | None = as_select(select)
+        self.accounting = AccountingOptions.of(accounting)
         self.reports: dict[str, ShardReport] = {}
 
     def list_shards(self) -> list[str]:
@@ -231,12 +237,24 @@ TsvParser = Callable[[IO[str]], list[TsvEntry]]
 
 
 class TarTsvSource:
-    """Audio in tar(s) + a transcript tsv per split. Shards are split names.
+    """Audio in tar(s) + a transcript tsv per split.
+
+    Shards are split names, or with ``shard_by_tar=True`` one shard per tar named
+    ``"<split>::<tar_path>"`` (in ``tar_paths(split)`` order), so several workers can
+    read disjoint tars of one large split. The tsv is read once per split and cached.
 
     The tsv is read first; tar members are matched by basename. tsv rows absent from
-    the tars are reported as ``not_in_tar``, audio members absent from the tsv as
+    the tars are reported as ``not_in_tar`` (whole-split shards only: a per-tar shard
+    cannot know which tar holds a row), audio members absent from the tsv as
     ``not_in_tsv``.
+
+    ``select(row) -> bool`` (a callable or rules, see
+    :func:`hojo_jp.data.sources.base.make_select`) sees the tsv row's meta plus
+    ``text`` and ``seconds``. Unselected rows get no position, are not decoded even
+    when found in a tar and are not reported as ``not_in_tar``.
     """
+
+    SHARD_SEP = "::"
 
     def __init__(
         self,
@@ -251,6 +269,9 @@ class TarTsvSource:
         fetcher: RangeFetcher | None = None,
         revision: str = "main",
         accounting: AccountingOptions | None = None,
+        select: SelectSpec = None,
+        shard_by_tar: bool = False,
+        tsv_hook: Callable[[list[TsvEntry]], list[TsvEntry]] | None = None,
     ) -> None:
         self.name = name
         self.repo_id = repo_id
@@ -261,22 +282,45 @@ class TarTsvSource:
         self.text_source = text_source
         self.revision = revision
         self.fetcher: RangeFetcher = fetcher if fetcher is not None else HttpRangeFetcher()
-        self.accounting = accounting or AccountingOptions()
+        self.accounting = AccountingOptions.of(accounting)
+        self.select: Select | None = as_select(select)
+        self.shard_by_tar = shard_by_tar
+        self.tsv_hook = tsv_hook
         self.reports: dict[str, ShardReport] = {}
+        self._tsv_cache: dict[str, list[TsvEntry]] = {}
 
     def list_shards(self) -> list[str]:
-        return list(self.splits)
+        if not self.shard_by_tar:
+            return list(self.splits)
+        return [
+            f"{split}{self.SHARD_SEP}{tar}"
+            for split in self.splits
+            for tar in self.tar_paths(split)
+        ]
 
     def _url(self, path: str) -> str:
         return hf_resolve_url(self.repo_id, path, revision=self.revision)
 
     def read_tsv(self, split: str) -> list[TsvEntry]:
+        """Parse the split's tsv (fetched once per split, then cached)."""
+        cached = self._tsv_cache.get(split)
+        if cached is not None:
+            return cached
         stream = self.fetcher.open_stream(self._url(self.tsv_path(split)))
         try:
             text = io.TextIOWrapper(stream, encoding="utf-8", newline="")
-            return self.parse_tsv(text)
+            entries = self.parse_tsv(text)
         finally:
             stream.close()
+        if self.tsv_hook is not None:
+            entries = self.tsv_hook(entries)
+        self._tsv_cache[split] = entries
+        return entries
+
+    def _selected(self, entry: TsvEntry) -> bool:
+        if self.select is None:
+            return True
+        return bool(self.select({**entry.meta, "text": entry.text, "seconds": entry.seconds}))
 
     def iter_utterances(
         self, *, shard: str | None = None, limit: int | None = None, start: int = 0
@@ -285,35 +329,57 @@ class TarTsvSource:
             raise ValueError("start is a position inside one shard; pass shard= too")
         shards = [shard] if shard is not None else self.list_shards()
         remaining = limit
-        for split in shards:
-            for utt in self._iter_split(split, remaining, start):
+        for name in shards:
+            for utt in self._iter_shard(name, remaining, start):
                 yield utt
                 if remaining is not None:
                     remaining -= 1
             if remaining is not None and remaining <= 0:
                 return
 
-    def _iter_split(self, split: str, limit: int | None, start: int) -> Iterator[RawUtterance]:
+    def _iter_shard(self, shard: str, limit: int | None, start: int) -> Iterator[RawUtterance]:
+        if self.SHARD_SEP in shard:
+            split, tar_path = shard.split(self.SHARD_SEP, 1)
+            return self._iter_split(split, limit, start, tars=[tar_path], shard=shard)
+        return self._iter_split(shard, limit, start)
+
+    def _iter_split(
+        self,
+        split: str,
+        limit: int | None,
+        start: int,
+        *,
+        tars: Sequence[str] | None = None,
+        shard: str | None = None,
+    ) -> Iterator[RawUtterance]:
         if limit is not None and limit <= 0:
             return
-        acc = ShardAccounting(self.name, split)
+        shard_name = shard or split
+        acc = ShardAccounting(self.name, shard_name)
         entries = self.read_tsv(split)
         by_file: dict[str, TsvEntry] = {}
+        unselected: set[str] = set()
         for row in entries:
-            if row.file_name in by_file:
+            if row.file_name in by_file or row.file_name in unselected:
                 acc.note(f"duplicate tsv row for {row.file_name}")
+                continue
+            if not self._selected(row):
+                unselected.add(row.file_name)
                 continue
             by_file[row.file_name] = row
         seen: set[str] = set()
         position = 0
         produced = 0
         stopped = False
-        for tar_path in self.tar_paths(split):
+        tar_list = list(tars) if tars is not None else self.tar_paths(split)
+        for tar_path in tar_list:
             stream = self.fetcher.open_stream(self._url(tar_path))
             try:
                 for member, payload in iter_tar_members(stream):
                     base = posixpath.basename(member)
                     if base.rsplit(".", 1)[-1].lower() not in AUDIO_EXTS:
+                        continue
+                    if base in unselected:
                         continue
                     entry = by_file.get(base)
                     if entry is None:
@@ -361,12 +427,12 @@ class TarTsvSource:
             if stopped:
                 break
         partial = stopped or start > 0
-        if not partial:
+        if not partial and tars is None:
             for base, entry in by_file.items():
                 if base not in seen:
                     acc.expect(entry.seconds)
                     acc.miss("not_in_tar", entry.seconds, detail=base)
-        self.reports[split] = self.accounting.finalize(acc, partial=partial)
+        self.reports[shard_name] = self.accounting.finalize(acc, partial=partial)
 
 
 # --------------------------------------------------------------------- presets
@@ -393,6 +459,23 @@ def _parse_common_voice(handle: IO[str]) -> list[TsvEntry]:
     return out
 
 
+CV_DURATIONS_PATH = "transcript/ja/clip_durations.tsv"
+
+
+def parse_clip_durations(handle: IO[str]) -> dict[str, float]:
+    """Common Voice ``clip_durations.tsv`` (``clip\tduration[ms]``) -> ``{clip: seconds}``."""
+    out: dict[str, float] = {}
+    for i, line in enumerate(handle):
+        parts = line.rstrip("\r\n").split("\t")
+        if len(parts) < 2 or (i == 0 and not parts[1].strip().isdigit()):
+            continue
+        try:
+            out[posixpath.basename(parts[0].strip())] = int(parts[1]) / 1000.0
+        except ValueError:
+            continue
+    return out
+
+
 def common_voice_ja(
     *,
     splits: Sequence[str] = ("train", "dev", "test"),
@@ -401,17 +484,27 @@ def common_voice_ja(
     fetcher: RangeFetcher | None = None,
     tar_lister: Callable[[str], list[str]] | None = None,
     accounting: AccountingOptions | None = None,
+    select: SelectSpec = None,
+    shard_by_tar: bool = False,
+    durations: bool = False,
 ) -> TarTsvSource:
     """Common Voice ja (v17 mirror): ``audio/ja/<split>/ja_<split>_N.tar`` +
     ``transcript/ja/<split>.tsv``. Speakers are ``client_id`` hashes (do not try to
-    re-identify them)."""
+    re-identify them).
+
+    The fsicoli/common_voice_17_0 ja mirror has audio only for train/dev/test/other/
+    invalidated: of validated (124.3 h) only train+dev+test (30.7 h) has audio.
+
+    ``durations=True`` reads ``transcript/ja/clip_durations.tsv`` once and fills each
+    row's ``seconds`` (expected seconds for the accounting; also visible to ``select``).
+    """
 
     def tars(split: str) -> list[str]:
         if tar_lister is not None:
             return tar_lister(split)
         return _hf_tars(repo_id, f"audio/ja/{split}", revision)
 
-    return TarTsvSource(
+    source = TarTsvSource(
         name="cv_ja",
         repo_id=repo_id,
         splits=splits,
@@ -422,7 +515,25 @@ def common_voice_ja(
         fetcher=fetcher,
         revision=revision,
         accounting=accounting,
+        select=select,
+        shard_by_tar=shard_by_tar,
     )
+    if durations:
+        cache: dict[str, float] = {}
+
+        def fill(entries: list[TsvEntry]) -> list[TsvEntry]:
+            if not cache:
+                stream = source.fetcher.open_stream(source._url(CV_DURATIONS_PATH))
+                try:
+                    cache.update(parse_clip_durations(io.TextIOWrapper(stream, encoding="utf-8")))
+                finally:
+                    stream.close()
+            for entry in entries:
+                entry.seconds = cache.get(entry.file_name, entry.seconds)
+            return entries
+
+        source.tsv_hook = fill
+    return source
 
 
 FLEURS_COLUMNS = (
@@ -473,6 +584,8 @@ def fleurs_ja(
     revision: str = "main",
     fetcher: RangeFetcher | None = None,
     accounting: AccountingOptions | None = None,
+    select: SelectSpec = None,
+    shard_by_tar: bool = False,
 ) -> TarTsvSource:
     """FLEURS ja_jp: ``data/ja_jp/audio/<split>.tar.gz`` + headerless
     ``data/ja_jp/<split>.tsv``. No speaker IDs: ``speaker_key`` is per sentence ID."""
@@ -487,4 +600,6 @@ def fleurs_ja(
         fetcher=fetcher,
         revision=revision,
         accounting=accounting,
+        select=select,
+        shard_by_tar=shard_by_tar,
     )

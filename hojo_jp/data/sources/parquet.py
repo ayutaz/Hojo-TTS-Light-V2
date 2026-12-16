@@ -21,7 +21,13 @@ from typing import Any
 
 from hojo_jp.data.sources.accounting import AccountingOptions, ShardAccounting, ShardReport
 from hojo_jp.data.sources.audio import decode_audio
-from hojo_jp.data.sources.base import SHARD_POSITION_KEY, RawUtterance, SourceError
+from hojo_jp.data.sources.base import (
+    SHARD_POSITION_KEY,
+    RawUtterance,
+    SelectSpec,
+    SourceError,
+    as_select,
+)
 from hojo_jp.data.sources.http import HttpRangeFetcher, RangeFetcher, RangeFile, hf_resolve_url
 
 Select = Callable[[dict[str, Any]], bool]
@@ -127,7 +133,7 @@ class ParquetSource:
         revision: str = "main",
         shard_prefixes: Sequence[str] | None = None,
         shard_lister: Callable[[], list[str]] | None = None,
-        select: Select | None = None,
+        select: SelectSpec = None,
         accounting: AccountingOptions | None = None,
         block_size: int = 1 << 20,
     ) -> None:
@@ -137,8 +143,8 @@ class ParquetSource:
         self.fetcher: RangeFetcher = fetcher if fetcher is not None else HttpRangeFetcher()
         self.shard_prefixes = list(shard_prefixes or [self.spec.shard_prefix])
         self._lister = shard_lister
-        self.select = select
-        self.accounting = accounting or AccountingOptions()
+        self.select: Select | None = as_select(select)
+        self.accounting = AccountingOptions.of(accounting)
         self.block_size = block_size
         self.reports: dict[str, ShardReport] = {}
 

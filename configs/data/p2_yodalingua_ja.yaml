@@ -1,0 +1,53 @@
+# Phase 2 取り込み: 【今回は使わない・未承認】Thomcles/YodaLingua-Japanese（manual gate、403）
+# 実行（Vast.ai、1 GPU を 3 プロセスで分ける。docs/datasets/p2-sources.md）:
+#   python -m tools.vast run --session p2-yodalingua_ja <id> -- env CONFIG=configs/data/p2_yodalingua_ja.yaml \
+#     OUT=/workspace/data/p2/yodalingua_ja WORKERS=3 bash scripts/vast_jobs/p2_ingest_source.sh
+# 出力の manifest 行の dataset_id は "yodalingua_ja"（学習の混合比はこの列で決める）。
+# 後処理（重複排除・声クラスタ・split）は全ソースを集めてから別に行う。
+# - 承認されるまで使えない（2026-12-16 も gated manual）。列名はカード記載のもので未確認。
+name: p2-yodalingua_ja
+output_dir: /workspace/data/p2/yodalingua_ja
+preprocessing_version: hojo-jp-p2
+source:
+  kind: source
+  target: hojo_jp.data.sources.parquet:ParquetSource
+  kwargs:
+    spec: yodalingua_ja
+    accounting: {max_missing_ratio: 0.05}
+shard_size: 500
+batch_size: 128
+stages:
+  resample: {target_sample_rate: 24000, quality: kaiser_best, device: auto}
+  trim: {method: silero, threshold: 0.5, margin_sec: 0.15, backend: auto, device: auto, batch_size: 128}
+  loudness: {target_lufs: -23.0, max_peak_dbfs: -1.0, device: auto}
+  length: {min_sec: 1.0, max_sec: 20.0}
+  text:
+    analyzer: auto
+    max_seconds_per_char: 0.40
+    min_seconds_per_char: 0.04
+  quality:
+    dnsmos_auto_download: true
+    dnsmos_device: auto
+    dnsmos_backend: auto
+    dnsmos_batch_size: 16
+    min_dnsmos_ovrl: 2.8   # 未調整
+    min_wada_snr_db: 15.0
+  asr:
+    backend: transformers_whisper
+    model_id: kotoba-tech/kotoba-whisper-v2.0
+    device: auto
+    dtype: auto
+    batch_size: 16          # 1 GPU を 3 プロセスで分ける
+    max_cer: 0.2           # 読み CER。未調整
+    max_raw_cer: 0.3
+  features:
+    device: auto
+    vae_dir: /workspace/ckpt/Hojo-TTS-Light-V2/cuda/audio_vae
+    speaker_dir: /workspace/ckpt/Hojo-TTS-Light-V2/cuda/speaker_encoder
+    batch_size: 32
+    max_batch_seconds: 60.0
+writer: {latent_dtype: float16, speaker_dtype: float16}
+runtime:
+  num_threads: auto
+  cuda_memory_fraction: null
+  progress_every: 500

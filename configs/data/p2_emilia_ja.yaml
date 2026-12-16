@@ -1,0 +1,58 @@
+# Phase 2 取り込み: 【今回は使わない】amphion/Emilia-Dataset Emilia/JA（CC BY-NC 4.0、非商用の研究限定）
+# 実行（Vast.ai、1 GPU を 3 プロセスで分ける。docs/datasets/p2-sources.md）:
+#   python -m tools.vast run --session p2-emilia_ja <id> -- env CONFIG=configs/data/p2_emilia_ja.yaml \
+#     OUT=/workspace/data/p2/emilia_ja WORKERS=3 bash scripts/vast_jobs/p2_ingest_source.sh
+# 出力の manifest 行の dataset_id は "emilia_ja"（学習の混合比はこの列で決める）。
+# 後処理（重複排除・声クラスタ・split）は全ソースを集めてから別に行う。
+# - 70 tar、84.5 GB、約 1.7k h。gate auto（ayousanz は同意済み、条件は非商用の研究・教育）。
+# - 商用モデルには使えない。入れる場合はデータ側の dnsmos で 3.3 以上に絞り、limit_hours で量を決める。
+# - tar はストリーミングで全バイトを受け取る（選別しても転送は減らない）。
+name: p2-emilia_ja
+output_dir: /workspace/data/p2/emilia_ja
+preprocessing_version: hojo-jp-p2
+limit_hours: 300                       # 入力時間の上限（ワーカー数で割られる）
+source:
+  kind: source
+  target: hojo_jp.data.sources.stream:EmiliaSource
+  kwargs:
+    subset: Emilia/JA
+    select:
+      - {field: dnsmos, min: 3.3, missing: drop}
+    accounting: {max_missing_ratio: 0.05}
+shard_size: 500
+batch_size: 128
+stages:
+  resample: {target_sample_rate: 24000, quality: kaiser_best, device: auto}
+  trim: {method: silero, threshold: 0.5, margin_sec: 0.15, backend: auto, device: auto, batch_size: 128}
+  loudness: {target_lufs: -23.0, max_peak_dbfs: -1.0, device: auto}
+  length: {min_sec: 1.0, max_sec: 20.0}
+  text:
+    analyzer: auto
+    max_seconds_per_char: 0.40
+    min_seconds_per_char: 0.04
+  quality:
+    dnsmos_auto_download: true
+    dnsmos_device: auto
+    dnsmos_backend: auto
+    dnsmos_batch_size: 16
+    min_dnsmos_ovrl: 2.8   # Emilia/JA の dnsmos で先に絞る
+    min_wada_snr_db: 15.0
+  asr:
+    backend: transformers_whisper
+    model_id: kotoba-tech/kotoba-whisper-v2.0
+    device: auto
+    dtype: auto
+    batch_size: 16          # 1 GPU を 3 プロセスで分ける
+    max_cer: 0.2           # 読み CER。Emilia の ASR との一致
+    max_raw_cer: 0.3
+  features:
+    device: auto
+    vae_dir: /workspace/ckpt/Hojo-TTS-Light-V2/cuda/audio_vae
+    speaker_dir: /workspace/ckpt/Hojo-TTS-Light-V2/cuda/speaker_encoder
+    batch_size: 32
+    max_batch_seconds: 60.0
+writer: {latent_dtype: float16, speaker_dtype: float16}
+runtime:
+  num_threads: auto
+  cuda_memory_fraction: null
+  progress_every: 500

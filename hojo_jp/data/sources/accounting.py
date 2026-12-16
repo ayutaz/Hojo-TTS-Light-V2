@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -174,6 +175,32 @@ class AccountingOptions:
     report_path: Path | None = None
     max_missing_ratio: float = DEFAULT_MAX_MISSING_RATIO
     duration_tolerance: float = DEFAULT_DURATION_TOLERANCE
+
+    def __post_init__(self) -> None:
+        if self.report_path is not None and not isinstance(self.report_path, Path):
+            self.report_path = Path(self.report_path)
+
+    @classmethod
+    def of(
+        cls, value: AccountingOptions | Mapping[str, Any] | None, **defaults: Any
+    ) -> AccountingOptions:
+        """``None`` -> defaults, a mapping (YAML ``kwargs.accounting``) -> options.
+
+        ``defaults`` are the adapter's own defaults (e.g. JVS allows 5 % missing); keys of
+        the mapping override them.
+        """
+        if isinstance(value, cls):
+            return value
+        if value is None:
+            return cls(**defaults)
+        if isinstance(value, Mapping):
+            unknown = set(value) - {"report_path", "max_missing_ratio", "duration_tolerance"}
+            if unknown:
+                raise ValueError(f"unknown accounting keys {sorted(unknown)}")
+            return cls(**{**defaults, **dict(value)})
+        raise TypeError(
+            f"accounting must be AccountingOptions or a mapping, not {type(value).__name__}"
+        )
 
     def finalize(self, acc: ShardAccounting, *, partial: bool) -> ShardReport:
         return acc.finalize(

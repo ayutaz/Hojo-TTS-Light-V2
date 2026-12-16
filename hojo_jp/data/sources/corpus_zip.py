@@ -100,7 +100,7 @@ class JvsSource:
         self.archive = archive
         self.subsets = tuple(subsets)
         self.speakers = list(speakers) if speakers is not None else None
-        self.accounting = accounting or AccountingOptions(max_missing_ratio=0.05)
+        self.accounting = AccountingOptions.of(accounting, max_missing_ratio=0.05)
         self.reports: dict[str, ShardReport] = {}
         self._zf: zipfile.ZipFile | None = None
 
@@ -197,7 +197,7 @@ class JsutSource:
     ) -> None:
         self.archive = archive
         self.subsets = list(subsets) if subsets is not None else None
-        self.accounting = accounting or AccountingOptions()
+        self.accounting = AccountingOptions.of(accounting)
         self.reports: dict[str, ShardReport] = {}
         self._zf: zipfile.ZipFile | None = None
 

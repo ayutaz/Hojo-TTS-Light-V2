@@ -1,0 +1,54 @@
+# Phase 2 取り込み: JSUT ver1.1（女性 1 話者、約 10 h、48 kHz）
+# 実行（Vast.ai、1 GPU を 3 プロセスで分ける。docs/datasets/p2-sources.md）:
+#   python -m tools.vast run --session p2-jsut <id> -- env CONFIG=configs/data/p2_jsut.yaml \
+#     OUT=/workspace/data/p2/jsut WORKERS=3 DOWNLOADS="http://ss-takashi.sakura.ne.jp/corpus/jsut_ver1.1.zip=/workspace/data/corpora/jsut_ver1.1.zip" bash scripts/vast_jobs/p2_ingest_source.sh
+# 出力の manifest 行の dataset_id は "jsut"（学習の混合比はこの列で決める）。
+# 後処理（重複排除・声クラスタ・split）は全ソースを集めてから別に行う。
+# - 配布元の zip（2.69 GB、HEAD 200 を確認）。HF には無い。
+# - 全サブセットを学習に使う。voiceactress100 の文は JVS の parallel100 と同じなので、
+#   読みの評価文には使わない（評価文は FLEURS と 600 文セット）。
+name: p2-jsut
+output_dir: /workspace/data/p2/jsut
+preprocessing_version: hojo-jp-p2
+source:
+  kind: source
+  target: hojo_jp.data.sources.corpus_zip:JsutSource
+  kwargs:
+    archive: /workspace/data/corpora/jsut_ver1.1.zip
+shard_size: 250
+batch_size: 128
+stages:
+  resample: {target_sample_rate: 24000, quality: kaiser_best, device: auto}
+  trim: {method: silero, threshold: 0.5, margin_sec: 0.15, backend: auto, device: auto, batch_size: 128}
+  loudness: {target_lufs: -23.0, max_peak_dbfs: -1.0, device: auto}
+  length: {min_sec: 1.0, max_sec: 20.0}
+  text:
+    analyzer: auto
+    max_seconds_per_char: 0.40
+    min_seconds_per_char: 0.04
+  quality:
+    dnsmos_auto_download: true
+    dnsmos_device: auto
+    dnsmos_backend: auto
+    dnsmos_batch_size: 16
+    min_dnsmos_ovrl: 2.0   # スタジオ朗読（JVS と同じ）
+    min_wada_snr_db: 15.0
+  asr:
+    backend: transformers_whisper
+    model_id: kotoba-tech/kotoba-whisper-v2.0
+    device: auto
+    dtype: auto
+    batch_size: 16          # 1 GPU を 3 プロセスで分ける
+    max_cer: 0.2           # 読み CER。台本は手作業
+    max_raw_cer: 0.3
+  features:
+    device: auto
+    vae_dir: /workspace/ckpt/Hojo-TTS-Light-V2/cuda/audio_vae
+    speaker_dir: /workspace/ckpt/Hojo-TTS-Light-V2/cuda/speaker_encoder
+    batch_size: 32
+    max_batch_seconds: 60.0
+writer: {latent_dtype: float16, speaker_dtype: float16}
+runtime:
+  num_threads: auto
+  cuda_memory_fraction: null
+  progress_every: 500

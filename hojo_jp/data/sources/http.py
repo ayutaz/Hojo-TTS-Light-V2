@@ -299,6 +299,9 @@ class RangeFile(io.RawIOBase):
         self.max_blocks = max_blocks
         self._pos = 0
         self._cache: OrderedDict[int, bytes] = OrderedDict()
+        # read_range() may be called from several threads (prefetching zip members);
+        # the lock guards the LRU cache only, fetches run concurrently.
+        self._lock = threading.Lock()
 
     def readable(self) -> bool:
         return True
@@ -324,14 +327,18 @@ class RangeFile(io.RawIOBase):
         return pos
 
     def _block(self, index: int) -> bytes:
-        if index in self._cache:
-            self._cache.move_to_end(index)
-            return self._cache[index]
+        with self._lock:
+            cached = self._cache.get(index)
+            if cached is not None:
+                self._cache.move_to_end(index)
+                return cached
         start = index * self.block_size
         data = self.fetcher.fetch(self.url, start, min(self.length, start + self.block_size))
-        self._cache[index] = data
-        if len(self._cache) > self.max_blocks:
-            self._cache.popitem(last=False)
+        with self._lock:
+            self._cache[index] = data
+            self._cache.move_to_end(index)
+            while len(self._cache) > self.max_blocks:
+                self._cache.popitem(last=False)
         return data
 
     def read_range(self, start: int, end: int) -> bytes:

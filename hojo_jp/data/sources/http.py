@@ -223,14 +223,92 @@ class HttpRangeFetcher:
                 self._sleep(self.backoff * (2**attempt))
         raise SourceError(f"GET {url} [{start}, {end}): {last}")
 
-    def open_stream(self, url: str) -> IO[bytes]:
-        """Whole-file streaming GET (for sequential tar reading)."""
+    def open_stream(self, url: str, *, max_reopens: int = 50) -> IO[bytes]:
+        """Whole-file streaming GET (for sequential tar reading).
+
+        The HF CDN drops a streaming GET when the reader is slow (the pipeline processes
+        a shard between reads): ``IncompleteRead`` after 50-200 MB (2026-12-16, Emilia-YODAS
+        EN). The returned stream reopens the file with ``Range: bytes=<pos>-`` and
+        continues, up to ``max_reopens`` times.
+        """
         response = self._get(url, {}, stream=True)
         self.stats.add(0)
+        raw = ResumableStream(self, url, response, max_reopens=max_reopens)
+        return cast(IO[bytes], io.BufferedReader(raw, buffer_size=1 << 20))
+
+    def _reopen_at(self, url: str, pos: int) -> Any:
+        response = self._get(url, {"Range": f"bytes={pos}-"}, stream=True)
+        if int(response.status_code) != 206:
+            response.close()
+            raise SourceError(f"GET {url}: server ignored the Range header on resume")
+        return response
+
+
+class ResumableStream(io.RawIOBase):
+    """Sequential reader over a streaming GET that resumes with a Range request when the
+    connection breaks. Only bytes already handed to the caller count as read."""
+
+    def __init__(
+        self, fetcher: HttpRangeFetcher, url: str, response: Any, *, max_reopens: int = 50
+    ) -> None:
+        self._fetcher = fetcher
+        self._url = url
+        self._response = response
+        self._raw = self._prepare(response)
+        self.pos = 0
+        self.reopens = 0
+        self.max_reopens = max_reopens
+
+    @staticmethod
+    def _prepare(response: Any) -> Any:
         raw = response.raw
         raw.decode_content = True
-        stream: IO[bytes] = raw
-        return stream
+        return raw
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: Any) -> int:
+        view = memoryview(buffer).cast("B")
+        while True:
+            try:
+                data = self._raw.read(len(view))
+            except Exception as error:  # IncompleteRead / ProtocolError / reset / timeout
+                if self.reopens >= self.max_reopens:
+                    raise SourceError(
+                        f"stream {self._url} broke {self.reopens + 1} times at byte {self.pos}"
+                    ) from error
+                self.reopens += 1
+                logger.warning(
+                    f"stream {self._url} broke at byte {self.pos} "
+                    f"({type(error).__name__}); resuming ({self.reopens}/{self.max_reopens})"
+                )
+                with _suppress():
+                    self._response.close()
+                self._fetcher._sleep(min(30.0, self._fetcher.backoff * self.reopens))
+                self._response = self._fetcher._reopen_at(self._url, self.pos)
+                self._fetcher.stats.add(0)
+                self._raw = self._prepare(self._response)
+                continue
+            n = len(data)
+            view[:n] = data
+            self.pos += n
+            self._fetcher.stats.add(n, requests=0)
+            return n
+
+    def close(self) -> None:
+        if not self.closed:
+            with _suppress():
+                self._response.close()
+        super().close()
+
+
+class _suppress:
+    def __enter__(self) -> None:
+        return None
+
+    def __exit__(self, *exc: object) -> bool:
+        return True
 
 
 class BytesFetcher:

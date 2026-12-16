@@ -199,3 +199,111 @@ def test_redirect_cache_expires_by_time() -> None:
     now[0] = 61.0
     fetcher.fetch(url, 0, 1)
     assert session.hf_hits == 2
+
+
+# --------------------------------------------------------------------------- resumable stream
+
+
+class _BreakingRaw(io.RawIOBase):
+    """Serves ``body`` and raises after ``break_after`` bytes (like urllib3 IncompleteRead)."""
+
+    def __init__(self, body: bytes, break_after: int | None) -> None:
+        self._body = body
+        self._pos = 0
+        self._break_after = break_after
+        self.decode_content = False
+
+    def readable(self) -> bool:
+        return True
+
+    def read(self, n: int = -1) -> bytes:  # type: ignore[override]
+        if self._break_after is not None and self._pos >= self._break_after:
+            raise ConnectionError("IncompleteRead")
+        end = len(self._body) if n < 0 else self._pos + n
+        if self._break_after is not None:
+            end = min(end, self._break_after)
+        out = self._body[self._pos : end]
+        self._pos += len(out)
+        return out
+
+
+class BreakingSession:
+    """Streaming GETs that break every ``every`` bytes; honours ``Range: bytes=N-``."""
+
+    def __init__(self, blob: bytes, every: int, ignore_range: bool = False) -> None:
+        self.blob = blob
+        self.every = every
+        self.ignore_range = ignore_range
+        self.ranges: list[str | None] = []
+
+    def get(self, url: str, headers: dict[str, str], **kwargs: Any) -> FakeResponse:
+        rng = headers.get("Range")
+        self.ranges.append(rng)
+        start = 0
+        status = 200
+        if rng is not None and not self.ignore_range:
+            start = int(rng.removeprefix("bytes=").split("-")[0])
+            status = 206
+        body = self.blob[start:]
+        response = FakeResponse(status, body)
+        breaks = self.every if len(body) > self.every else None
+        response.raw = _BreakingRaw(body, breaks)  # type: ignore[assignment]
+        return response
+
+
+def _fetcher(session: Any) -> HttpRangeFetcher:
+    return HttpRangeFetcher(token="", session=session, sleep=lambda _s: None, backoff=0.0)
+
+
+def test_open_stream_resumes_after_broken_connection() -> None:
+    blob = os.urandom(10_000)
+    session = BreakingSession(blob, every=3_000)
+    stream = _fetcher(session).open_stream("https://example.com/a.tar")
+    assert stream.read() == blob
+    assert session.ranges[0] is None
+    assert session.ranges[1:] == ["bytes=3000-", "bytes=6000-", "bytes=9000-"]
+
+
+def test_open_stream_small_reads_keep_position() -> None:
+    blob = os.urandom(5_000)
+    session = BreakingSession(blob, every=1_234)
+    stream = _fetcher(session).open_stream("https://example.com/a.tar")
+    out = bytearray()
+    while chunk := stream.read(97):
+        out += chunk
+    assert bytes(out) == blob
+
+
+def test_open_stream_gives_up_after_max_reopens() -> None:
+    session = BreakingSession(os.urandom(10_000), every=1_000)
+    stream = _fetcher(session).open_stream("https://example.com/a.tar", max_reopens=2)
+    with pytest.raises(SourceError, match="broke 3 times"):
+        stream.read()
+
+
+def test_open_stream_refuses_resume_without_range_support() -> None:
+    session = BreakingSession(os.urandom(10_000), every=3_000, ignore_range=True)
+    stream = _fetcher(session).open_stream("https://example.com/a.tar")
+    with pytest.raises(SourceError, match="ignored the Range header"):
+        stream.read()
+
+
+def test_open_stream_tarfile_roundtrip() -> None:
+    import tarfile
+
+    buf = io.BytesIO()
+    payloads = {f"f{i}.bin": os.urandom(2_000 + i) for i in range(5)}
+    with tarfile.open(fileobj=buf, mode="w") as tar:
+        for name, data in payloads.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    session = BreakingSession(buf.getvalue(), every=4_321)
+    stream = _fetcher(session).open_stream("https://example.com/a.tar")
+    got = {}
+    with tarfile.open(fileobj=stream, mode="r|") as tar:
+        for member in tar:
+            f = tar.extractfile(member)
+            assert f is not None
+            got[member.name] = f.read()
+    assert got == payloads

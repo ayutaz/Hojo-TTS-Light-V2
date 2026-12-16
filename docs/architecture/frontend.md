@@ -29,13 +29,13 @@
 ```python
 from hojo_jp.text import MecariFrontend, Override, read_jsonl, render_tagged, write_jsonl
 
-fe = MecariFrontend(readings=False)          # 1 回作って使い回す（読み込み 0.5〜1 s）
+fe = MecariFrontend(readings=False)  # 1 回作って使い回す（読み込み 0.5〜1 s）
 a = fe.analyze("今日はいい天気ですね。", utt_id="utt-0001")
-write_jsonl("analysis.jsonl", [a])           # 前処理
+write_jsonl("analysis.jsonl", [a])  # 前処理
 
-for a in read_jsonl("analysis.jsonl"):       # 学習のデータローダー
+for a in read_jsonl("analysis.jsonl"):  # 学習のデータローダー
     r = render_tagged(a, "D")
-    r.text         # "キョ'ーワ/イ'ー/テ'ンキデスネ。"
+    r.text  # "キョ'ーワ/イ'ー/テ'ンキデスネ。"
     r.frontend_id  # "mecari-prons_pitch-D-r1+<12桁>" — 学習データのメタに保存する
 ```
 

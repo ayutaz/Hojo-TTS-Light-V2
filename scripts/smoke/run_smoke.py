@@ -91,16 +91,25 @@ def main():
     model = load_model_from_hf(hf_model, load_args, torch.device("cpu"))
     model.to(device=device, dtype=torch.float32).eval()
     load_s = time.perf_counter() - t0
-    print(f"[smoke] model loaded in {load_s:.1f}s on {device}, peak_rss={peak_rss_gb():.2f}GB", flush=True)
+    print(
+        f"[smoke] model loaded in {load_s:.1f}s on {device}, peak_rss={peak_rss_gb():.2f}GB",
+        flush=True,
+    )
 
     engine = None
     if args.backend in ("onnx", "torchcpu"):
         from cpu.engine import StreamingEngine
 
         engine = StreamingEngine(model, diffusion_steps=args.diffusion_steps, dit_mode="cached")
-    options = dict(stop_threshold=args.stop_threshold, max_audio_seconds=300,
-                   max_decode_length=750, min_decode_length=1, n_samples=1,
-                   feedback="first", feedback_ema=0.0)
+    options = dict(
+        stop_threshold=args.stop_threshold,
+        max_audio_seconds=300,
+        max_decode_length=750,
+        min_decode_length=1,
+        n_samples=1,
+        feedback="first",
+        feedback_ema=0.0,
+    )
 
     def synth(text, ref):
         """Return (waveform np.ndarray, metrics dict)."""
@@ -109,8 +118,9 @@ def main():
             chunks = []
             started = time.perf_counter()
             with torch.inference_mode():
-                for chunk in engine.generate_stream(text, ref, seed=args.seed, metrics=metrics,
-                                                    qwen_decode="static", **options):
+                for chunk in engine.generate_stream(
+                    text, ref, seed=args.seed, metrics=metrics, qwen_decode="static", **options
+                ):
                     chunks.append(chunk.waveform.reshape(-1).cpu())
             metrics["wall_seconds"] = time.perf_counter() - started
             wav = torch.cat(chunks).numpy()
@@ -119,14 +129,21 @@ def main():
             started = time.perf_counter()
             with torch.inference_mode():
                 latents, reason = offline.generate_voice_clone(
-                    model, text, ref, cfg_strength=0.0, diffusion_steps=args.diffusion_steps,
-                    sway_coefficient=0.0, **options)
+                    model,
+                    text,
+                    ref,
+                    cfg_strength=0.0,
+                    diffusion_steps=args.diffusion_steps,
+                    sway_coefficient=0.0,
+                    **options,
+                )
                 t_lat = time.perf_counter()
                 wav = offline._decode_latents(model, latents).numpy()
             if device.type == "mps":
                 torch.mps.synchronize()
-            metrics.update(frames=int(latents.shape[0]), stop_reason=reason,
-                           ar_seconds=t_lat - started)
+            metrics.update(
+                frames=int(latents.shape[0]), stop_reason=reason, ar_seconds=t_lat - started
+            )
             metrics["synthesis_seconds"] = metrics["wall_seconds"] = time.perf_counter() - started
         metrics["audio_seconds"] = metrics["frames"] * 0.08
         metrics["rtf"] = metrics["synthesis_seconds"] / max(metrics["audio_seconds"], 1e-6)
@@ -144,16 +161,25 @@ def main():
                 wav, m = synth(s["text"], ref_path)
                 name = f"{ref_name}__{s['id']}.wav"
                 sf.write(out_dir / name, wav, 24000, subtype="PCM_16")
-                row = {"backend": args.backend, "device": str(device),
-                       "diffusion_steps": args.diffusion_steps, "ref": ref_name,
-                       **s, "wav": str(out_dir / name), **m, "peak_rss_gb": peak_rss_gb()}
+                row = {
+                    "backend": args.backend,
+                    "device": str(device),
+                    "diffusion_steps": args.diffusion_steps,
+                    "ref": ref_name,
+                    **s,
+                    "wav": str(out_dir / name),
+                    **m,
+                    "peak_rss_gb": peak_rss_gb(),
+                }
                 log.write(json.dumps(row, ensure_ascii=False) + "\n")
                 log.flush()
                 fp = m.get("first_pcm_seconds")
-                print(f"[smoke] {name}: frames={m['frames']} audio={m['audio_seconds']:.2f}s "
-                      f"rtf={m['rtf']:.3f} first_pcm="
-                      f"{'-' if fp is None else f'{fp*1000:.1f}ms'} stop={m['stop_reason']}",
-                      flush=True)
+                print(
+                    f"[smoke] {name}: frames={m['frames']} audio={m['audio_seconds']:.2f}s "
+                    f"rtf={m['rtf']:.3f} first_pcm="
+                    f"{'-' if fp is None else f'{fp * 1000:.1f}ms'} stop={m['stop_reason']}",
+                    flush=True,
+                )
     print(f"[smoke] done. load={load_s:.1f}s peak_rss={peak_rss_gb():.2f}GB", flush=True)
 
 

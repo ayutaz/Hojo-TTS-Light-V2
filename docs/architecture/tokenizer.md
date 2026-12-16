@@ -106,10 +106,10 @@ from hojo_jp.tokenizer.hf_package import export_extended_hf_package
 
 export = export_extended_hf_package(
     "~/.cache/huggingface/hub/models--HojoAI--Hojo-TTS-Light-V2/snapshots/<rev>",
-    "exported_ja",              # 空のディレクトリ
-    strategy="related",         # "byte_mean" / "kana_mean"
+    "exported_ja",  # 空のディレクトリ
+    strategy="related",  # "byte_mean" / "kana_mean"
 )
-print(export.tokenizer.vocab_size)   # 16428
+print(export.tokenizer.vocab_size)  # 16428
 # python infer.py --hf_model exported_ja ...
 ```
 

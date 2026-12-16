@@ -18,7 +18,9 @@ def mean(xs):
     return st.mean(xs) if xs else float("nan")
 
 
-print("| run | ref | 群 | n | RTF 平均 | 初回PCM ms 平均 | 停止ヘッドで停止 | 言語判定 (ja/zh/en) | CER 表記 | CER 読み(かな) | WER |")
+print(
+    "| run | ref | 群 | n | RTF 平均 | 初回PCM ms 平均 | 停止ヘッドで停止 | 言語判定 (ja/zh/en) | CER 表記 | CER 読み(かな) | WER |"
+)
 print("|---|---|---|---|---|---|---|---|---|---|---|")
 for d in sys.argv[1:]:
     d = Path(d)
@@ -38,7 +40,11 @@ for d in sys.argv[1:]:
         fp_s = f"{mean([x * 1000 for x in fp if x is not None]):.1f}" if any(fp) else "-"
         stopped = sum(m["stop_reason"].startswith("stop_at") for m in ms)
         cer_o = f"{mean([a['cer_orth'] for a in as_]):.3f}" if as_ else "-"
-        cer_k = f"{mean([a.get('cer_kana') for a in as_]):.3f}" if as_ and g.startswith("ja") else "-"
+        cer_k = (
+            f"{mean([a.get('cer_kana') for a in as_]):.3f}" if as_ and g.startswith("ja") else "-"
+        )
         wer = f"{mean([a.get('wer') for a in as_]):.3f}" if as_ and g == "en" else "-"
-        print(f"| {d.name} | {ref} | {g} | {len(ms)} | {mean([m['rtf'] for m in ms]):.3f} | {fp_s} | "
-              f"{stopped}/{len(ms)} | {lang_s} | {cer_o} | {cer_k} | {wer} |")
+        print(
+            f"| {d.name} | {ref} | {g} | {len(ms)} | {mean([m['rtf'] for m in ms]):.3f} | {fp_s} | "
+            f"{stopped}/{len(ms)} | {lang_s} | {cer_o} | {cer_k} | {wer} |"
+        )

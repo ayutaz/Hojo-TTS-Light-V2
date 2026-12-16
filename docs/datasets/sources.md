@@ -10,18 +10,21 @@
 ```python
 @dataclass
 class RawUtterance:
-    source: str            # "gol" など
-    utt_id: str            # source 内で一意・再現可能
-    speaker_key: str       # "gol/<game_id>/<speaker>" など
-    audio: np.ndarray      # float32 mono
-    sample_rate: int       # ファイル本来の SR
-    text: str              # 原文（台本・ASR・人手）
-    text_source: str       # "script" | "asr" | "manual"
-    meta: dict[str, Any]   # 元の行の情報。meta["shard_position"] は下記
-    is_generic_speaker: bool = False   # 「？？？」などの汎用名
+    source: str  # "gol" など
+    utt_id: str  # source 内で一意・再現可能
+    speaker_key: str  # "gol/<game_id>/<speaker>" など
+    audio: np.ndarray  # float32 mono
+    sample_rate: int  # ファイル本来の SR
+    text: str  # 原文（台本・ASR・人手）
+    text_source: str  # "script" | "asr" | "manual"
+    meta: dict[str, Any]  # 元の行の情報。meta["shard_position"] は下記
+    is_generic_speaker: bool = False  # 「？？？」などの汎用名
+
 
 class Source(Protocol):
-    def iter_utterances(self, *, shard: str | None = None, limit: int | None = None) -> Iterator[RawUtterance]: ...
+    def iter_utterances(
+        self, *, shard: str | None = None, limit: int | None = None
+    ) -> Iterator[RawUtterance]: ...
     def list_shards(self) -> list[str]: ...
 ```
 
@@ -94,7 +97,7 @@ shard を読み切ると、`ShardAccounting.finalize` が次のように判定�
 ```python
 store = CursorStore("work/cursor.json")
 for shard, position, utt in iter_resumable(source, store, source_name="gol"):
-    write(utt)   # 次の要素を取りに来た時点で、この要素は処理済みとして記録される
+    write(utt)  # 次の要素を取りに来た時点で、この要素は処理済みとして記録される
 ```
 
 - JSON の形は `{source: {shard: {position, done, last_utt_id}}}` で、一時ファイルからの置き換えで書きます（既定で 30 秒ごとと、shard の終わり、終了時）。

@@ -344,7 +344,7 @@ for k, ph in enumerate(result.accent_phrases):
         between = range(prev.token_indices[-1] + 1, ph.token_indices[0])
         out.append("|" if any(tok_is_pause(i) for i in between) else "/")
     m = [to_kata(x) for x in ph.moras]
-    a = ph.accent_type          # 0=平板, None=不明
+    a = ph.accent_type  # 0=平板, None=不明
     out.append("".join(m[:a]) + "'" + "".join(m[a:]) if a else "".join(m))
 ```
 

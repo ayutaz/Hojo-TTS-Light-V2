@@ -116,6 +116,9 @@ extend-exclude = [
     "onnx",
     "utils",
     "infer.py",
+    # one-off research probes kept as run (results in docs/research/); not maintained code
+    "scripts/research",
+    "scripts/train_probe",
 ]
 
 [tool.ruff.lint]

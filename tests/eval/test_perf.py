@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import textwrap
 import time
 from collections.abc import Iterator
 
@@ -138,32 +139,40 @@ def test_track_memory_reports_peak_rss() -> None:
     assert report.summary.peak_vram_mb is None
 
 
-class AllocatingSynth:
-    sample_rate = SR
-
-    def __call__(self, text: str, **_: object) -> np.ndarray:
-        block = np.ones(64 * 1024 * 1024 // 4, dtype=np.float32)  # 64 MiB, touched
-        time.sleep(0.1)
-        block[0] = 2.0
-        del block
-        return np.zeros(len(text), dtype=np.float32)
-
-
 def test_background_sampler_catches_a_transient_allocation() -> None:
-    import psutil
+    """Run in a fresh interpreter: inside the full suite the process already holds ~10 GB of
+    freed-but-resident memory, so a new 128 MiB block does not raise RSS at all."""
+    import subprocess
+    import sys
 
-    baseline = psutil.Process().memory_info().rss / 2**20
-    report = measure(
-        AllocatingSynth(),
-        ["abc"],
-        warmup=0,
-        track_memory=True,
-        device="cpu",
-        sample_interval_s=0.005,
+    code = textwrap.dedent(
+        """
+        import json, time
+        import numpy as np, psutil
+        from hojo_jp.eval.perf import measure
+
+        class AllocatingSynth:
+            sample_rate = 16000
+
+            def __call__(self, text, **_):
+                block = np.random.default_rng(0).random(128 * 1024 * 1024 // 8)
+                time.sleep(0.1)
+                block[0] = 2.0
+                del block
+                return np.zeros(len(text), dtype=np.float32)
+
+        baseline = psutil.Process().memory_info().rss / 2**20
+        report = measure(AllocatingSynth(), ["abc"], warmup=0, track_memory=True,
+                         device="cpu", sample_interval_s=0.005)
+        print(json.dumps({"baseline": baseline, "peak": report.records[0].peak_rss_mb}))
+        """
     )
-    (rec,) = report.records
-    assert rec.peak_rss_mb is not None
-    assert rec.peak_rss_mb >= baseline + 40
+    out = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=120
+    )
+    res = json.loads(out.stdout.strip().splitlines()[-1])
+    assert res["peak"] is not None
+    assert res["peak"] >= res["baseline"] + 40
 
 
 def test_summarize_uses_linear_percentiles() -> None:

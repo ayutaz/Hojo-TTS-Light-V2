@@ -63,30 +63,56 @@ def main():
         with open(out, "w", encoding="utf-8") as fh:
             for line in mpath.read_text(encoding="utf-8").splitlines():
                 row = json.loads(line)
-                auto = mlx_whisper.transcribe(row["wav"], path_or_hf_repo=args.model,
-                                              condition_on_previous_text=False)
-                forced = mlx_whisper.transcribe(row["wav"], path_or_hf_repo=args.model,
-                                                language=row["lang"],
-                                                condition_on_previous_text=False)
+                auto = mlx_whisper.transcribe(
+                    row["wav"], path_or_hf_repo=args.model, condition_on_previous_text=False
+                )
+                forced = mlx_whisper.transcribe(
+                    row["wav"],
+                    path_or_hf_repo=args.model,
+                    language=row["lang"],
+                    condition_on_previous_text=False,
+                )
                 hyp = forced["text"].strip()
                 ref = mixed_ref[row["group"]] if row["lang"] == "ja" else row["text"]
-                res = {k: row[k] for k in ("backend", "device", "diffusion_steps", "ref", "id",
-                                           "lang", "script", "audio_seconds", "stop_reason", "wav")}
-                res.update(ref_text=ref, detected_lang=auto.get("language"),
-                           auto_text=auto["text"].strip(), hyp=hyp,
-                           cer_orth=jiwer.cer(norm(ref), norm(hyp)) if norm(hyp) else 1.0)
+                res = {
+                    k: row[k]
+                    for k in (
+                        "backend",
+                        "device",
+                        "diffusion_steps",
+                        "ref",
+                        "id",
+                        "lang",
+                        "script",
+                        "audio_seconds",
+                        "stop_reason",
+                        "wav",
+                    )
+                }
+                res.update(
+                    ref_text=ref,
+                    detected_lang=auto.get("language"),
+                    auto_text=auto["text"].strip(),
+                    hyp=hyp,
+                    cer_orth=jiwer.cer(norm(ref), norm(hyp)) if norm(hyp) else 1.0,
+                )
                 if row["lang"] == "en":
+
                     def en(t):
                         return " ".join(re.sub(r"[^a-z0-9: ]", " ", t.lower()).split())
+
                     res["wer"] = jiwer.wer(en(ref), en(hyp))
                 if row["lang"] == "ja":
                     rk, hk = to_kana(ref), to_kana(hyp)
                     res.update(ref_kana=rk, hyp_kana=hk, cer_kana=jiwer.cer(rk, hk) if hk else 1.0)
                 fh.write(json.dumps(res, ensure_ascii=False) + "\n")
                 fh.flush()
-                print(f"{row['ref']}__{row['id']}: lang={res['detected_lang']} "
-                      f"cer={res['cer_orth']:.3f} kana={res.get('cer_kana', float('nan')):.3f} "
-                      f"| {hyp}", flush=True)
+                print(
+                    f"{row['ref']}__{row['id']}: lang={res['detected_lang']} "
+                    f"cer={res['cer_orth']:.3f} kana={res.get('cer_kana', float('nan')):.3f} "
+                    f"| {hyp}",
+                    flush=True,
+                )
 
 
 if __name__ == "__main__":

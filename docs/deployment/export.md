@@ -18,11 +18,11 @@
 from hojo_jp.export import export_hf_package
 
 export_hf_package(
-    model,                       # OnlineWavTtsModel、またはその state_dict
-    None,                        # None なら base の tokenizer をそのまま使う
-    "exported_ja",               # 空のディレクトリ
-    "<base パッケージ>",          # 公開スナップショット、または hojo_jp.tokenizer の拡張パッケージ
-    onnx_mode="export",          # "export"（作り直す）/ "copy" / "none"
+    model,  # OnlineWavTtsModel、またはその state_dict
+    None,  # None なら base の tokenizer をそのまま使う
+    "exported_ja",  # 空のディレクトリ
+    "<base パッケージ>",  # 公開スナップショット、または hojo_jp.tokenizer の拡張パッケージ
+    onnx_mode="export",  # "export"（作り直す）/ "copy" / "none"
     extra_meta={"checkpoint": "step_20000.pt", "step": 20000},
 )
 # python infer.py --hf_model exported_ja ...

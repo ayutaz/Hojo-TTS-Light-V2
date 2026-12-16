@@ -244,6 +244,10 @@ def run(
     worker_index: int = 0,
     on_shard: Callable[[dict[str, Any]], None] | None = None,
     progress_every: int | None = None,
+    shard_id_base: int = 0,
+    max_shards: int | None = None,
+    close_stages: bool = True,
+    write_manifest: bool = True,
 ) -> dict[str, Any]:
     """Process ``source`` in shards of ``cfg.shard_size`` inputs.
 
@@ -254,7 +258,15 @@ def run(
     total, so each worker stops at ``limit_hours / num_workers`` of its own shards. Every ``progress_every`` inputs
     (default ``runtime.progress_every`` or 500; 0 = off) a progress line with the seconds
     per stage and per stage phase (``stage.timings``) is logged.
+
+    Appending to an existing ``output_dir`` (e.g. one game at a time): shard ids start at
+    ``shard_id_base`` and a source that would need more than ``max_shards`` shards fails
+    before writing into the next range. ``close_stages=False`` keeps the stages (and their
+    models) open for the next call; ``write_manifest=False`` skips ``manifest.json``
+    (write it once at the end; concurrent writers would race on it).
     """
+    if shard_id_base < 0:
+        raise ValueError("shard_id_base must be >= 0")
     if progress_every is None:
         progress_every = int(cfg.runtime.get("progress_every", 500) or 0)
     provenance: dict[str, Any] = {}
@@ -279,7 +291,7 @@ def run(
         id_style=str(cfg.writer.get("id_style", "source")),
     )
     processed_sec = 0.0
-    shard_id = 0
+    shard_id = shard_id_base
     source_iter = iter(source)
     while True:
         t_src = time.perf_counter()
@@ -287,6 +299,11 @@ def run(
         src_sec = time.perf_counter() - t_src
         if not raws:
             break
+        if max_shards is not None and shard_id - shard_id_base >= max_shards:
+            raise RuntimeError(
+                f"source needs more than max_shards={max_shards} shards "
+                f"(ids {shard_id_base}..{shard_id_base + max_shards - 1})"
+            )
         mine = shard_id % num_workers == worker_index
         if not mine or writer.is_done(shard_id):
             if mine:
@@ -341,13 +358,15 @@ def run(
         ):
             logger.info("limit_hours={} reached", cfg.limit_hours)
             break
-    for stage in stages:
-        close = getattr(stage, "close", None)
-        if callable(close):
-            close()
-    writer.write_manifest(
-        config=raw_config, config_sha256=config_sha256, code=code, provenance=provenance
-    )
+    if close_stages:
+        for stage in stages:
+            close = getattr(stage, "close", None)
+            if callable(close):
+                close()
+    if write_manifest:
+        writer.write_manifest(
+            config=raw_config, config_sha256=config_sha256, code=code, provenance=provenance
+        )
     summary = summarize(writer.shard_stats(), [s.name for s in stages])
     summary["timing_note"] = (
         "stage seconds are wall time of each stage call in this process; "

@@ -76,6 +76,16 @@ def _parser() -> argparse.ArgumentParser:
         help="log progress every N inputs (default runtime.progress_every or 500; 0 = off)",
     )
     p.add_argument(
+        "--source-shards",
+        help="comma-separated source shards to read (e.g. gol game ids); overrides source.shards",
+    )
+    p.add_argument(
+        "--shard-id-base",
+        type=int,
+        default=0,
+        help="first output shard id (append to an output_dir that already has shards)",
+    )
+    p.add_argument(
         "--postprocess",
         action="store_true",
         help="after all shards: dedup, speaker clustering and train/val/test split",
@@ -91,6 +101,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         raw = {**raw, "output_dir": args.output_dir}
     if args.limit_hours is not None:
         cfg.limit_hours = args.limit_hours
+    if args.source_shards:
+        shards = [s for s in args.source_shards.split(",") if s]
+        cfg.source = {**cfg.source, "shards": shards}
+        raw = {**raw, "source": {**dict(raw.get("source") or {}), "shards": shards}}
     out = Path(cfg.output_dir)
     stage_names = [s for s in STAGE_ORDER if cfg.stage_enabled(s)]
 
@@ -132,6 +146,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             num_workers=args.num_workers,
             worker_index=args.worker_index,
             progress_every=args.progress_every,
+            shard_id_base=args.shard_id_base,
         )
     (out / "stats").mkdir(parents=True, exist_ok=True)
     name = "summary.json" if args.num_workers == 1 else f"summary.worker{args.worker_index}.json"

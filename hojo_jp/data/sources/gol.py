@@ -33,7 +33,7 @@ import random
 import re
 import tarfile
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -549,6 +549,9 @@ class SpeakerSelection:
                 continue
             ordered = list(items)
             if self.order == "shuffle":
+                # Sort first so the result does not depend on the row order of the
+                # index (tar index.json and metadata.tsv list the same rows differently).
+                ordered.sort(key=lambda e: e.member)
                 random.Random(f"{self.seed}:{game}/{speaker}").shuffle(ordered)
             elif self.order != "tar":
                 raise ValueError(f"unknown order {self.order!r}")
@@ -565,6 +568,52 @@ class SpeakerSelection:
         # Yield in tar order so neighbouring members share Range requests.
         chosen.sort(key=lambda e: (e.tar_name or "~", e.offset, e.member))
         return chosen
+
+    def to_mapping(self) -> dict[str, Any]:
+        """JSON-friendly form (inverse of :func:`selection_from_mapping`)."""
+        return {
+            "min_seconds": self.min_seconds,
+            "max_seconds_per_speaker": self.max_seconds_per_speaker,
+            "exclude_generic": self.exclude_generic,
+            "extra_generic_ids": sorted(self.extra_generic_ids),
+            "speakers": None if self.speakers is None else sorted(self.speakers),
+            "exclude_speakers": sorted(self.exclude_speakers),
+            "order": self.order,
+            "seed": self.seed,
+        }
+
+
+def selection_from_mapping(data: Mapping[str, Any] | SpeakerSelection | None) -> SpeakerSelection:
+    """:class:`SpeakerSelection` from a config / plan mapping (lists become frozensets)."""
+    if data is None:
+        return SpeakerSelection()
+    if isinstance(data, SpeakerSelection):
+        return data
+    known = {
+        "min_seconds",
+        "max_seconds_per_speaker",
+        "exclude_generic",
+        "extra_generic_ids",
+        "speakers",
+        "exclude_speakers",
+        "order",
+        "seed",
+    }
+    unknown = sorted(set(data) - known)
+    if unknown:
+        raise ValueError(f"unknown speaker selection keys: {unknown}")
+    cap = data.get("max_seconds_per_speaker")
+    speakers = data.get("speakers")
+    return SpeakerSelection(
+        min_seconds=float(data.get("min_seconds", 0.0)),
+        max_seconds_per_speaker=None if cap is None else float(cap),
+        exclude_generic=bool(data.get("exclude_generic", True)),
+        extra_generic_ids=frozenset(str(x) for x in data.get("extra_generic_ids") or ()),
+        speakers=None if speakers is None else frozenset(str(x) for x in speakers),
+        exclude_speakers=frozenset(str(x) for x in data.get("exclude_speakers") or ()),
+        order=str(data.get("order", "tar")),
+        seed=int(data.get("seed", 0)),
+    )
 
 
 # --------------------------------------------------------------------------- source
@@ -757,11 +806,17 @@ def local_gol_source(tar_dir: Path | str, index_dir: Path | str, **kwargs: Any) 
     On hosts with a fast link, downloading whole tars and reading them locally is much
     faster than thousands of HTTP range requests (2026-12-16: ~2 min per tar over HTTP).
     Usable as a pipeline source target: ``hojo_jp.data.sources.gol:local_gol_source``.
+    ``selection`` and ``accounting`` may be mappings (config / plan form, see
+    :func:`selection_from_mapping` and :meth:`AccountingOptions.of`).
     """
     root = Path(tar_dir)
     if not root.is_dir():
         raise FileNotFoundError(f"gol tar dir not found: {root}")
     names = sorted(p.name for p in root.glob("*.tar"))
+    if "selection" in kwargs:
+        kwargs["selection"] = selection_from_mapping(kwargs["selection"])
+    if kwargs.get("accounting") is not None:
+        kwargs["accounting"] = AccountingOptions.of(kwargs["accounting"])
     return GolSource(
         index_dir,
         fetcher=LocalFetcher(),
@@ -769,6 +824,258 @@ def local_gol_source(tar_dir: Path | str, index_dir: Path | str, **kwargs: Any) 
         url_for=lambda name: str(root / name),
         **kwargs,
     )
+
+
+# --------------------------------------------------------------------------- ingest plan
+
+PLAN_VERSION = 1
+#: Bytes of PCM32 44.1 kHz mono WAV per hour (fallback when a tar size is unknown).
+BYTES_PER_HOUR = 635_000_000
+
+#: ``(game_id, speaker) -> [(member, duration seconds), ...]`` read from metadata.tsv.
+MetadataGroups = dict[tuple[str, str], list[tuple[str, float]]]
+
+
+def read_metadata_groups(path: Path | str) -> MetadataGroups:
+    """Group the rows of gol ``metadata.tsv`` by ``(game_id, speaker)``.
+
+    Columns: ``game_id, speaker, text, file_path, duration`` with ``file_path`` =
+    ``<game>/<speaker>/<file>``. Text may contain newlines inside quotes, so the csv
+    module (not ``str.split``) is required. Only the member name (``<speaker>/<file>``,
+    the same key :class:`GolSource` builds from a tar's ``index.json``) and the duration
+    are kept.
+    """
+    csv.field_size_limit(1 << 30)
+    groups: MetadataGroups = defaultdict(list)
+    with Path(path).open(encoding="utf-8", newline="") as handle:
+        reader = csv.reader(handle, delimiter="\t")
+        header = next(reader)
+        col = {name: i for i, name in enumerate(header)}
+        for name in ("game_id", "speaker", "file_path", "duration"):
+            if name not in col:
+                raise SourceError(f"{path}: metadata column {name!r} missing (header {header})")
+        gi, si, fi, di = col["game_id"], col["speaker"], col["file_path"], col["duration"]
+        for row in reader:
+            if len(row) != len(header):
+                raise SourceError(f"{path}: malformed row {row[:2]}")
+            game, speaker, file_path = row[gi], row[si], row[fi]
+            prefix = f"{game}/"
+            member = file_path[len(prefix) :] if file_path.startswith(prefix) else file_path
+            if "/" not in member:
+                member = f"{speaker}/{member}"
+            try:
+                duration = float(row[di] or 0.0)
+            except ValueError:
+                duration = 0.0
+            groups[(game, speaker)].append((member, duration))
+    return dict(groups)
+
+
+def speakers_in_many_games_from_groups(
+    groups: Iterable[tuple[str, str]], *, min_games: int
+) -> frozenset[str]:
+    """Speaker hashes found in ``min_games`` or more games (generic labels in practice)."""
+    games: dict[str, set[str]] = defaultdict(set)
+    for game, speaker in groups:
+        games[speaker].add(game)
+    return frozenset(s for s, g in games.items() if len(g) >= min_games)
+
+
+def _stable_hash(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def build_ingest_plan(
+    groups: MetadataGroups,
+    tar_sizes: Mapping[str, int],
+    *,
+    num_machines: int,
+    target_input_hours: float = 590.0,
+    min_speaker_seconds: float = 1800.0,
+    max_seconds_per_speaker: float = 900.0,
+    many_games_min: int = 10,
+    seed: int = 0,
+    num_heldout: int = 5,
+    heldout_min_speakers: int = 10,
+    shard_size: int = 500,
+    shard_stride: int = 100,
+    revision: str | None = None,
+) -> dict[str, Any]:
+    """Deterministic plan of which gol games to ingest and which machine takes each.
+
+    * Speakers are ``game_id/speaker``: ``min_speaker_seconds`` or more, at most
+      ``max_seconds_per_speaker`` each (seeded shuffle), generic labels and hashes seen
+      in ``many_games_min`` or more games excluded (:class:`SpeakerSelection`; the same
+      selection is applied again to each tar's ``index.json`` at ingest time).
+    * ``num_heldout`` games with at least ``heldout_min_speakers`` selected speakers are
+      set aside for evaluation (picked by a seeded hash, never ingested here).
+    * The remaining games are ranked by selected hours per downloaded byte (fewest tar
+      bytes for the target) and taken until ``target_input_hours`` of selected input.
+    * Games go to ``num_machines`` machines by longest-processing-time-first on the
+      selected hours (balanced work). Each machine starts with its smallest tar so its
+      GPU starts early, then follows the ranking.
+    * ``shard_base = rank * shard_stride`` gives every game its own range of output
+      shard ids, unique over all machines (outputs can be merged without renaming).
+
+    ``tar_sizes`` maps tar file names (``<game>.tar`` / ``<game>_partN.tar``) to bytes.
+    Games without a tar (or tars without metadata) are left out and counted.
+    """
+    if num_machines < 1:
+        raise ValueError("num_machines must be >= 1")
+    tars_of: dict[str, list[str]] = defaultdict(list)
+    for name in sorted(tar_sizes):
+        tars_of[game_id_of(name)].append(name)
+    many = speakers_in_many_games_from_groups(groups, min_games=many_games_min)
+    selection = SpeakerSelection(
+        min_seconds=min_speaker_seconds,
+        max_seconds_per_speaker=max_seconds_per_speaker,
+        exclude_generic=True,
+        extra_generic_ids=many,
+        order="shuffle",
+        seed=seed,
+    )
+    by_game: dict[str, list[tuple[str, list[tuple[str, float]]]]] = defaultdict(list)
+    for (game, speaker), rows in groups.items():
+        by_game[game].append((speaker, rows))
+
+    games: list[dict[str, Any]] = []
+    no_tar: list[str] = []
+    all_speakers = 0
+    all_seconds = 0.0
+    for game in sorted(by_game):
+        total = sum(d for _, rows in by_game[game] for _, d in rows)
+        all_seconds += total
+        all_speakers += len(by_game[game])
+        if game not in tars_of:
+            no_tar.append(game)
+            continue
+        entries = [
+            GolEntry(game, speaker, member.split("/", 1)[-1], "", duration, member)
+            for speaker, rows in by_game[game]
+            for member, duration in rows
+        ]
+        chosen = selection.select(entries)
+        sel_seconds = sum(e.duration for e in chosen)
+        tar_bytes = sum(int(tar_sizes[t]) for t in tars_of[game])
+        games.append(
+            {
+                "game_id": game,
+                "tars": tars_of[game],
+                "tar_bytes": tar_bytes,
+                "total_seconds": round(total, 3),
+                "selected_seconds": round(sel_seconds, 3),
+                "selected_count": len(chosen),
+                "speakers": len({e.speaker for e in chosen}),
+            }
+        )
+    no_metadata = sorted(set(tars_of) - set(by_game))
+
+    eligible = [g for g in games if g["selected_count"] > 0]
+    heldout_pool = sorted(
+        (g for g in eligible if g["speakers"] >= heldout_min_speakers),
+        key=lambda g: (_stable_hash(f"heldout:{seed}:{g['game_id']}"), g["game_id"]),
+    )
+    heldout = heldout_pool[:num_heldout]
+    held_ids = {g["game_id"] for g in heldout}
+    ranked = sorted(
+        (g for g in eligible if g["game_id"] not in held_ids),
+        key=lambda g: (-g["selected_seconds"] / max(1, g["tar_bytes"]), g["game_id"]),
+    )
+    target = target_input_hours * 3600.0
+    chosen_games: list[dict[str, Any]] = []
+    acc = 0.0
+    for g in ranked:
+        if acc >= target:
+            break
+        chosen_games.append(g)
+        acc += g["selected_seconds"]
+    for rank, g in enumerate(chosen_games):
+        g["rank"] = rank
+        g["shard_base"] = rank * shard_stride
+        need = -(-g["selected_count"] // shard_size)
+        if need > shard_stride:
+            raise ValueError(
+                f"game {g['game_id']} needs {need} shards of {shard_size} > shard_stride "
+                f"{shard_stride}; raise shard_stride or shard_size"
+            )
+
+    loads = [0.0] * num_machines
+    members: list[list[dict[str, Any]]] = [[] for _ in range(num_machines)]
+    for g in sorted(chosen_games, key=lambda g: (-g["selected_seconds"], g["game_id"])):
+        m = min(range(num_machines), key=lambda i: (loads[i], i))
+        g["machine"] = m
+        members[m].append(g)
+        loads[m] += g["selected_seconds"]
+    machines = []
+    for m, items in enumerate(members):
+        items.sort(key=lambda g: g["rank"])
+        if items:
+            first = min(items, key=lambda g: (g["tar_bytes"], g["rank"]))
+            items.remove(first)
+            items.insert(0, first)
+        machines.append(
+            {
+                "index": m,
+                "games": [g["game_id"] for g in items],
+                "selected_hours": round(sum(g["selected_seconds"] for g in items) / 3600, 3),
+                "selected_count": sum(g["selected_count"] for g in items),
+                "speakers": sum(g["speakers"] for g in items),
+                "tar_gb": round(sum(g["tar_bytes"] for g in items) / 1e9, 3),
+            }
+        )
+    plan: dict[str, Any] = {
+        "version": PLAN_VERSION,
+        "repo_id": GOL_REPO,
+        "revision": revision,
+        "params": {
+            "num_machines": num_machines,
+            "target_input_hours": target_input_hours,
+            "min_speaker_seconds": min_speaker_seconds,
+            "max_seconds_per_speaker": max_seconds_per_speaker,
+            "many_games_min": many_games_min,
+            "seed": seed,
+            "num_heldout": num_heldout,
+            "heldout_min_speakers": heldout_min_speakers,
+            "shard_size": shard_size,
+            "shard_stride": shard_stride,
+        },
+        "selection": selection.to_mapping(),
+        "totals": {
+            "metadata_games": len(by_game),
+            "metadata_speakers": all_speakers,
+            "metadata_hours": round(all_seconds / 3600, 3),
+            "eligible_games": len(eligible),
+            "eligible_hours": round(sum(g["selected_seconds"] for g in eligible) / 3600, 3),
+            "eligible_speakers": sum(g["speakers"] for g in eligible),
+            "games_without_tar": no_tar,
+            "tars_without_metadata": no_metadata,
+            "many_games_hashes": len(many),
+            "games": len(chosen_games),
+            "speakers": sum(g["speakers"] for g in chosen_games),
+            "selected_count": sum(g["selected_count"] for g in chosen_games),
+            "selected_hours": round(acc / 3600, 3),
+            "game_hours": round(sum(g["total_seconds"] for g in chosen_games) / 3600, 3),
+            "tar_gb": round(sum(g["tar_bytes"] for g in chosen_games) / 1e9, 3),
+        },
+        "heldout": [
+            {k: g[k] for k in ("game_id", "tars", "tar_bytes", "selected_seconds", "speakers")}
+            for g in heldout
+        ],
+        "machines": machines,
+        "games": chosen_games,
+    }
+    canon = json.dumps(plan, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    plan["plan_id"] = _stable_hash(canon)[:16]
+    return plan
+
+
+def machine_games(plan: Mapping[str, Any], machine: int) -> list[dict[str, Any]]:
+    """The games of ``machine`` in processing order."""
+    machines = plan["machines"]
+    if not 0 <= machine < len(machines):
+        raise ValueError(f"machine {machine} not in plan with {len(machines)} machines")
+    by_id = {g["game_id"]: g for g in plan["games"]}
+    return [by_id[g] for g in machines[machine]["games"]]
 
 
 def main(argv: list[str] | None = None) -> None:

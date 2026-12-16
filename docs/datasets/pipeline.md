@@ -227,3 +227,53 @@ onnxruntime-gpu を使わない理由: core 依存の `onnxruntime`（CPU 版、
 
 - 1 プロセス: resample・trim・loudness・DNSMOS が GPU とスレッド修正で各数 s/h、ASR は 20〜45 s/h、features 12 s/h、text（Mecari）と quality の numpy 判定（BGM・F0）が合わせて 30 s/h 前後で、全体 60〜90 s/h（旧 288 s/h）。
 - 3 プロセス: CPU の部分が並ぶので 1 台で 25〜40 s/h。1,000 時間なら 1 台 7〜11 時間、4 台で 2〜3 時間。
+
+## 11. 本番の取り込み: gol を N 台で（Phase 2）
+
+- ジョブ: `scripts/vast_jobs/p2_ingest_gol.sh`、ドライバ: `scripts/vast_jobs/p2_gol_ingest.py`（plan / fetch / work / status / finalize）、設定: `configs/data/p2_gol.yaml`（ステージは EXP-002 と同じ）。
+- 実行（台ごと。`MACHINE_INDEX` は 0〜N-1）:
+
+```
+python -m tools.vast run --session p2gol0 <id> -- \
+  env MACHINE_INDEX=0 NUM_MACHINES=4 bash scripts/vast_jobs/p2_ingest_gol.sh
+```
+
+- 再開は同じコマンドをもう一度実行する。終わった shard（完了マーカー）とゲーム（`games/<game>.w<k>of<W>.done.json`）は飛ばす。取得に失敗したゲームは `games/<game>.failed.json` に残して飛ばす。
+- 台の条件: RTX 4090・32 CPU 前後、ディスク 200GB 以上（tar は既定で 120GB まで置く）、下り 2Gbps 以上（1 台あたり約 800GB を約 80 分で取る。足りないと取得が律速になる）。
+
+### 11.1 計画（ゲームと話者の選び方）
+
+`p2_gol_ingest.py plan` が gol の `metadata.tsv`（リビジョン `3548e28b…` に固定）と tar の大きさから、全台で同じ計画を作る（約 20 秒）。gol のメタデータ由来なので git には入れない（インスタンス上で作るか `data/` に置く）。
+
+1. 話者は `game_id/speaker`。0.5 h 以上の話者を、各 0.25 h まで（話者ごとに seed つきの shuffle。行の順に依らない）。汎用名のハッシュと、10 ゲーム以上に出るハッシュ（206 種）は除く。同じ選択を、取り込み時に各 tar の `index.json` へもう一度かける（`selection_from_mapping`）。
+2. held-out: 選ばれる話者が 10 人以上のゲームから、seed つきのハッシュで 5 本を学習から外し、計画の `heldout` に記録する（この取り込みでは落とさない）。
+3. 残りのゲームを「選ばれる時間 / tar のバイト数」の大きい順に並べ、選択時間の合計が `TARGET_INPUT_HOURS`（既定 590 h。採用率 69% で約 400 h）に届くまで取る。
+4. 台への割り当ては選択時間で均等にする（大きいゲームから、いちばん軽い台へ）。各台は tar の最も小さいゲームから始め（GPU を早く動かすため）、あとは効率の順。
+5. 出力の shard id は `順位 × 100` から始まるゲームごとの範囲で、全台を通して重ならない（後でまとめるときに名前を変えずに済む）。
+
+2026-12-16 の計画（N=4、plan_id `13d8c6e84fccd50a`）:
+
+| 項目 | 値 |
+|---|---|
+| 条件を満たす話者・時間（頭打ち後） | 582 ゲーム、3,783 人、949.6 h |
+| 選んだゲーム | 333（ゲームの全体は 5,138 h） |
+| 話者 | 2,356 人 |
+| 入力（選択時間） | 591.3 h（42.5 万発話） |
+| ダウンロード | 3,217 GB（tar 333 本ぶん。ゲームの中央値 9.2 GB、最大 58 GB） |
+| 1 台あたり | 約 83 ゲーム、147.8 h、790〜821 GB |
+| 推定時間（1 台） | 前処理 約 1.3 時間（32 s/h）。取得が 170 MB/s 以上なら前処理が律速。起動（モデル・metadata の取得）に 5〜10 分 |
+| held-out | `2B29228F…`、`F4736E42…`、`D491F243…`、`9E6C9F7C…`、`4630792F…`（計 72 人、18.1 h） |
+| metadata に無い tar | `FD8F9FE1…`（未索引。使わない） |
+
+- 頭打ちとダウンロード量はトレードオフになる（同じ 590 h の入力で）: 0.25 h → 333 ゲーム・2,356 人・3.2 TB、0.35 h → 241・1,682 人・2.0 TB、0.5 h → 172・1,179 人・1.2 TB。`MAX_HOURS_PER_SPEAKER` で変えられる（計画ファイル名に入る）。
+- 台数を変えると割り当てだけが変わる（選ぶゲームは同じ）。N=5 なら 1 台 118 h・約 640 GB、N=6 なら 99 h・約 540 GB。
+
+### 11.2 1 台の中の流れ
+
+- 取得（1 プロセス、裏で）: 担当ゲームの tar を順に `hf_hub_download` でゲームごとのディレクトリへ落とす（同時に 2 ゲーム。`PARALLEL`）。処理中のほかに置くのは 3 ゲーム（`PREFETCH`）・合計 120 GB（`MAX_TAR_GB`）まで、空きは 20 GB（`MIN_FREE_GB`）残す。落としたら大きさを計画と照合し、オフセット索引を作って `games/<game>.ready.json` を置く。失敗は 3 回まで再試行。全ワーカーが終えたゲームの tar は消す。
+- 前処理（`WORKERS` 個、既定 3）: 各プロセスはモデルを 1 回だけ読み、ゲームの順に `ready` を待って、同じ出力先へ追記する（`runner.run(shard_id_base=…, max_shards=100, close_stages=False, write_manifest=False)`。shard は `id % WORKERS` で分担）。選んだ発話が tar に 5% 以上無ければ、そのゲームを記録して先へ進む。最後に `manifest.json` を 1 回書く（ロックで直列化）。
+- ログ（`$OUT/logs/`）: `progress.log` と `progress.jsonl`（60 秒ごと。ゲーム数・入力時間・採用時間・残り時間の推定・tar の量・空き）、`gpu.csv`（30 秒ごと）、`fetch.log` と `fetch.jsonl`（ゲームごとの取得秒と MB/s）、`worker<k>.log`。
+- 集計: `stats/summary.json`（段階ごとの採用率と速度）、`stats/machine.json`（ゲーム別の入力・採用時間、取得の失敗、tar と index の突き合わせの警告）。
+- 後処理（重複排除・声クラスタ・split）はしない。全台の `/workspace/data/p2/gol-m<i>` を集めてから別に行う。
+- テキストは Linux では簡易なかな正規化になる（pymecari が無い）。Mecari の解析は Mac で行って `text/` を差し替える。
+- 単体で使える部品: `python -m hojo_jp.data.pipeline --config ... --source-shards <game> --shard-id-base <n>` で、特定の shard（ゲーム）だけを処理して同じ出力先に追記できる。

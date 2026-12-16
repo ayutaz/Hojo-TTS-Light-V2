@@ -523,11 +523,14 @@ def common_voice_ja(
 
         def fill(entries: list[TsvEntry]) -> list[TsvEntry]:
             if not cache:
+                # A few MB: read it whole. Wrapping the urllib3 raw stream in TextIOWrapper
+                # failed on Vast with "I/O operation on closed file" (2026-12-16).
                 stream = source.fetcher.open_stream(source._url(CV_DURATIONS_PATH))
                 try:
-                    cache.update(parse_clip_durations(io.TextIOWrapper(stream, encoding="utf-8")))
+                    data = stream.read()
                 finally:
                     stream.close()
+                cache.update(parse_clip_durations(io.StringIO(data.decode("utf-8"))))
             for entry in entries:
                 entry.seconds = cache.get(entry.file_name, entry.seconds)
             return entries

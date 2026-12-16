@@ -11,13 +11,16 @@ import pytest
 import torch
 from torch import nn
 
+from hojo_jp.eval.chunking import split_text
 from hojo_jp.train.config import load_config
 from hojo_jp.train.hooks import EvalContext
 from hojo_jp.train.precision import PrecisionPolicy
 from hojo_jp.train.trainer import Trainer
 from hojo_jp.train.tts_eval import (
     AsrRunner,
+    ChunkedSynthesizer,
     Condition,
+    HojoArSynthesizer,
     ReadingCerEvalHook,
     bind_inference_sampling,
     package_guidance,
@@ -275,3 +278,112 @@ def test_dummy_trainer_calls_reading_hook(tmp_path: Path, ref_wav: str) -> None:
     recs = (tmp_path / "run" / "eval_reading.jsonl").read_text().splitlines()
     assert len(recs) == 4  # 2 evals x 2 conditions
     assert (tmp_path / "run" / "eval" / "step-00000002" / "rows_raw.jsonl").is_file()
+
+
+# -- chunked synthesis (chunk_max_chars) ---------------------------------------------------------
+
+
+def _rows(ctx: EvalContext, name: str) -> list[dict[str, Any]]:
+    path = ctx.output_dir / f"rows_{name}.jsonl"
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    for r in rows:
+        r.pop("synth_s")  # wall time
+    return rows
+
+
+def test_hook_without_chunking_is_unchanged(tmp_path: Path, ref_wav: str) -> None:
+    """chunk_max_chars=None: same synthesizer object, same calls, same rows and log as before."""
+    common: dict[str, Any] = {
+        "reference_audio": ref_wav,
+        "asr": _mock_asr("perfect"),
+        "reading_converter": None,
+        "quick_per_category": 2,
+        "save_audio": 0,
+        "bind_sampling": False,
+    }
+    old_synth, new_synth = FakeSynth(), FakeSynth()
+    old = ReadingCerEvalHook(EVAL_SET, synthesizer=old_synth, **common)
+    new = ReadingCerEvalHook(EVAL_SET, synthesizer=new_synth, chunk_max_chars=None, **common)
+    assert new.chunking is None and new.synth is new_synth
+    ctx_old, ctx_new = _ctx(tmp_path / "a"), _ctx(tmp_path / "b")
+    out_old, out_new = old(ctx_old), new(ctx_new)
+    assert out_old is not None and out_new is not None
+
+    def stable(out: dict[str, float]) -> dict[str, float]:  # drop wall-time metrics
+        return {
+            k: v for k, v in out.items() if not k.endswith(("time_s", "synth_s", "asr_s", "rtf"))
+        }
+
+    assert stable(out_new) == stable(out_old)
+    assert new_synth.calls == old_synth.calls
+    assert _rows(ctx_new, "D") == _rows(ctx_old, "D")
+    assert _rows(ctx_new, "raw") == _rows(ctx_old, "raw")
+    rec = json.loads(
+        (tmp_path / "b" / "run" / "eval_reading.jsonl").read_text(encoding="utf-8").splitlines()[0]
+    )
+    assert "chunking" not in rec and "n_chunks_mean" not in rec
+
+
+def test_hook_with_chunking_splits_long_inputs(tmp_path: Path, ref_wav: str) -> None:
+    synth = FakeSynth()
+    hook = ReadingCerEvalHook(
+        EVAL_SET,
+        reference_audio=ref_wav,
+        asr={"backend": "mock"},
+        reading_converter=None,
+        save_audio=0,
+        synthesizer=synth,
+        bind_sampling=False,
+        chunk_max_chars=40,
+        chunk_sentence_gap_s=0.1,
+        chunk_clause_gap_s=0.05,
+    )
+    assert isinstance(hook.synth, ChunkedSynthesizer) and hook.synth.inner is synth
+    ctx = _ctx(tmp_path)
+    out = hook(ctx)
+    assert out is not None
+    data = json.loads(Path(EVAL_SET).read_text(encoding="utf-8"))["items"]
+    rows = _rows(ctx, "D")
+    for idx, (it, row) in enumerate(zip(data, rows, strict=True)):
+        expected = split_text(it["synth_text"], 40)
+        assert row["n_chunks"] == len(expected)
+        assert [c["text"] for c in row["chunks"]] == [c.text for c in expected]
+        assert row["chunks"][0]["seed"] == 42 + idx  # chunk 0 keeps the sentence's seed
+        assert row["stop_reason"].startswith("stop_at")
+        if it["category"] != "long":
+            assert row["n_chunks"] == 1 and row["chunks"][0]["text"] == it["synth_text"]
+    # every chunk was synthesized on its own; long sentences are not passed whole
+    texts = [t for t, _ in synth.calls]
+    assert not any(it["synth_text"] in texts for it in data if it["category"] == "long")
+    assert out["D/n_chunks_mean"] > 1.0 and out["D/chunk_stop_fail_rate"] == 0.0
+    rec = json.loads(
+        (tmp_path / "run" / "eval_reading.jsonl").read_text(encoding="utf-8").splitlines()[0]
+    )
+    assert rec["chunking"]["chunk_max_chars"] == 40
+    assert rec["chunking"]["chunk_clause_end"] == "none"
+
+
+def test_hojo_ar_synthesizer_chunking_option(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, int]] = []
+
+    def fake_one(
+        self: HojoArSynthesizer, model: Any, text: str, ref: str, seed: int, ctx: Any
+    ) -> tuple[np.ndarray, int, dict[str, Any]]:
+        calls.append((text, seed))
+        return np.ones(len(text), np.float32), 100, {"frames": 1, "stop_reason": "stop_at_1_p1"}
+
+    monkeypatch.setattr(HojoArSynthesizer, "_synthesize_one", fake_one)
+    items = json.loads(Path(EVAL_SET).read_text(encoding="utf-8"))["items"]
+    long_d = next(it["synth_text"] for it in items if it["category"] == "long")
+    plain = HojoArSynthesizer()
+    assert plain.chunking is None
+    wav, sr, info = plain(nn.Linear(1, 1), long_d, "ref.wav", 5, None)  # type: ignore[arg-type]
+    assert calls == [(long_d, 5)] and wav.size == len(long_d)
+    assert info == {"frames": 1, "stop_reason": "stop_at_1_p1"}  # unchanged info
+
+    calls.clear()
+    chunked = HojoArSynthesizer(chunk_max_chars=40, chunk_sentence_gap_s=0, chunk_clause_gap_s=0)
+    wav, sr, info = chunked(nn.Linear(1, 1), long_d, "ref.wav", 5, None)  # type: ignore[arg-type]
+    assert [t for t, _ in calls] == [c.text for c in split_text(long_d, 40)]
+    assert calls[0][1] == 5 and info["n_chunks"] == len(calls) > 1
+    assert wav.size == sum(len(t) for t, _ in calls)

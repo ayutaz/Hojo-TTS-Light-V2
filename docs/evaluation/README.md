@@ -118,7 +118,9 @@ CuteTTS-jp の結果（`metrics.json`）は `--import-cutetts` で取り込み�
 | torch CPU offline | 0.43 | 全体時間 | 3.2 GB |
 | torch CPU stream | 2.25 | 0.76 s | 2.9 GB |
 
-`hojo_onnx` は重みが ONNX に焼き込まれているので学習中のチェックポイントは受けられない（学習中のモデルは `hojo_torch` の `checkpoint`）。
+`hojo_onnx` は重みが ONNX に焼き込まれているので学習中のチェックポイントは受けられない（学習中のモデルは `hojo_torch` の `checkpoint`）。J1 の checkpoint は tokenizer を拡張しているので `hojo_torch` でも読めない。`scripts/eval_checkpoint_chunking.py` で評価する（[chunked-synthesis.md](chunked-synthesis.md) の 6.3 節）。
+
+長い入力を文と句で分けて合成する「分割合成」（`chunk_max_chars`、既定は無効）は、`hojo_torch`・`hojo_onnx` の adapter と学習中の評価フックで使える。分け方・末尾の扱い・使い方は [chunked-synthesis.md](chunked-synthesis.md)。
 
 ## 7. 未解決
 

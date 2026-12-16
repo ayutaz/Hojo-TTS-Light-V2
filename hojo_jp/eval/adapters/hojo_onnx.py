@@ -25,6 +25,12 @@ from typing import Any
 
 import numpy as np
 
+from ..chunking import (
+    DEFAULT_CLAUSE_GAP_S,
+    DEFAULT_SENTENCE_GAP_S,
+    ChunkConfig,
+    make_chunk_config,
+)
 from . import _common
 
 ONNX_FILES = (
@@ -48,6 +54,7 @@ class HojoOnnxSynthesizer:
         qwen_decode: str,
         generation: dict[str, Any],
         backends: dict[str, bool],
+        chunking: ChunkConfig | None = None,
     ) -> None:
         self.model = model
         self.engine = engine
@@ -57,6 +64,7 @@ class HojoOnnxSynthesizer:
         self.qwen_decode = qwen_decode
         self.generation = generation
         self.backends = backends
+        self.chunking = chunking  # None: no chunked synthesis (the original behaviour)
         self.device = "cpu"
         wav_encoder = getattr(model, "wav_encoder", None)
         self.sample_rate = int(getattr(wav_encoder, "sample_rate", _common.SAMPLE_RATE))
@@ -64,7 +72,7 @@ class HojoOnnxSynthesizer:
 
     @property
     def info(self) -> dict[str, Any]:
-        return {
+        out = {
             "adapter": "hojo_onnx",
             "model_dir": str(self.model_dir),
             "device": self.device,
@@ -73,6 +81,9 @@ class HojoOnnxSynthesizer:
             **{f"onnx_{k}": v for k, v in self.backends.items()},
             **self.generation,
         }
+        if self.chunking is not None:
+            out.update(self.chunking.describe())
+        return out
 
     def __call__(
         self,
@@ -81,11 +92,32 @@ class HojoOnnxSynthesizer:
         reference_audio: str | None = None,
         reference_text: str | None = None,
         seed: int | None = None,
-    ) -> Iterator[np.ndarray]:
+    ) -> np.ndarray | Iterator[np.ndarray]:
         ref = _common.resolve_reference(reference_audio, self.reference_audio)
         use_seed = self.seed if seed is None else seed
         self.last_metrics = {}
+        if self.chunking is not None:
+            return self._chunked(text, ref, use_seed)
         return self._stream(text, ref, use_seed)
+
+    def _dispatch(self, text: str, ref: str, seed: int | None) -> Iterator[np.ndarray]:
+        return self._stream(text, ref, seed)
+
+    def _chunked(self, text: str, ref: str, seed: int | None) -> np.ndarray:
+        """分割合成: 塊ごとに同じ経路で合成し、``last_metrics`` は塊ごとのものをまとめる。"""
+        from ..chunking import synthesize_in_chunks
+        from ..synth import collect_audio
+
+        assert self.chunking is not None
+
+        def one(chunk_text: str, chunk_seed: int | None) -> tuple[np.ndarray, int, dict[str, Any]]:
+            self.last_metrics = {}
+            wav = collect_audio(self._dispatch(chunk_text, ref, chunk_seed))
+            return wav, self.sample_rate, dict(self.last_metrics)
+
+        wav, _, info = synthesize_in_chunks(one, text, seed, self.chunking)
+        self.last_metrics = info
+        return wav
 
     def _stream(self, text: str, ref: str, seed: int | None) -> Iterator[np.ndarray]:
         import torch
@@ -127,6 +159,11 @@ def create(
     feedback_ema: float = 0.0,
     num_threads: int | None = None,
     repo_root: str | None = None,
+    chunk_max_chars: int | None = None,
+    chunk_sentence_gap_s: float = DEFAULT_SENTENCE_GAP_S,
+    chunk_clause_gap_s: float = DEFAULT_CLAUSE_GAP_S,
+    chunk_clause_end: str = "none",
+    chunk_text_format: str = "auto",
 ) -> HojoOnnxSynthesizer:
     """Load Hojo-TTS-Light V2 for the CPU / ONNX Runtime path and return a Synthesizer.
 
@@ -142,8 +179,21 @@ def create(
         stop_threshold .. feedback_ema: upstream AR options (``onnx/infer.py`` defaults).
         num_threads: ``torch.set_num_threads`` (process-wide) when given.
         repo_root: checkout holding the upstream ``model/`` / ``utils/`` / ``onnx/`` code.
+        chunk_max_chars: 分割合成（既定 ``None`` = 無効）。この文字数を超える入力を文末と句の
+            切れ目で分け、塊ごとに同じ参照音声で合成して無音を挟んでつなぐ
+            （:mod:`hojo_jp.eval.chunking`）。有効なときは 1 つの配列を返す（ストリームにしない）。
+        chunk_sentence_gap_s / chunk_clause_gap_s: 文 / 句の切れ目に挟む無音（秒）。
+        chunk_clause_end: 句の切れ目で切った塊の末尾。``none``（既定）/ ``period`` / ``keep``。
+        chunk_text_format: ``auto``（既定。D 案の記号で判定）/ ``D`` / ``raw``。
     """
     _common.check_choice("diffusion_steps", int(diffusion_steps), (1,))
+    chunking = make_chunk_config(
+        chunk_max_chars,
+        sentence_gap_s=chunk_sentence_gap_s,
+        clause_gap_s=chunk_clause_gap_s,
+        clause_end=chunk_clause_end,
+        text_format=chunk_text_format,
+    )
     _common.check_choice("qwen_decode", qwen_decode, ("static", "dynamic"))
     _common.check_choice("feedback", feedback, ("first", "mean"))
     if onnx_prefill and qwen_decode == "dynamic":
@@ -195,6 +245,7 @@ def create(
         qwen_decode=qwen_decode,
         generation=generation,
         backends=backends,
+        chunking=chunking,
     )
 
 

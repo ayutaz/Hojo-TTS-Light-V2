@@ -32,6 +32,12 @@ from typing import Any
 
 import numpy as np
 
+from ..chunking import (
+    DEFAULT_CLAUSE_GAP_S,
+    DEFAULT_SENTENCE_GAP_S,
+    ChunkConfig,
+    make_chunk_config,
+)
 from . import _common
 
 BACKENDS = ("auto", "stream", "offline", "engine")
@@ -55,6 +61,7 @@ class HojoTorchSynthesizer:
         generation: dict[str, Any],
         checkpoint: str | None,
         engine: Any = None,
+        chunking: ChunkConfig | None = None,
     ) -> None:
         self.model = model
         self.model_dir = model_dir
@@ -66,6 +73,7 @@ class HojoTorchSynthesizer:
         self.generation = generation
         self.checkpoint = checkpoint
         self.engine = engine
+        self.chunking = chunking  # None: no chunked synthesis (the original behaviour)
         wav_encoder = getattr(model, "wav_encoder", None)
         self.sample_rate = int(getattr(wav_encoder, "sample_rate", _common.SAMPLE_RATE))
         self.last_metrics: dict[str, Any] = {}
@@ -73,7 +81,7 @@ class HojoTorchSynthesizer:
     @property
     def info(self) -> dict[str, Any]:
         """Settings worth recording next to the evaluation results."""
-        return {
+        out = {
             "adapter": "hojo_torch",
             "model_dir": str(self.model_dir),
             "checkpoint": self.checkpoint,
@@ -83,6 +91,9 @@ class HojoTorchSynthesizer:
             "seed": self.seed,
             **self.generation,
         }
+        if self.chunking is not None:
+            out.update(self.chunking.describe())
+        return out
 
     def __call__(
         self,
@@ -95,11 +106,32 @@ class HojoTorchSynthesizer:
         ref = _common.resolve_reference(reference_audio, self.reference_audio)
         use_seed = self.seed if seed is None else seed
         self.last_metrics = {}
+        if self.chunking is not None:
+            return self._chunked(text, ref, use_seed)
+        return self._dispatch(text, ref, use_seed)
+
+    def _dispatch(self, text: str, ref: str, seed: int | None) -> np.ndarray | Iterator[np.ndarray]:
         if self.backend == "offline":
-            return self._offline(text, ref, use_seed)
+            return self._offline(text, ref, seed)
         if self.backend == "engine":
-            return self._engine(text, ref, use_seed)
-        return self._stream(text, ref, use_seed)
+            return self._engine(text, ref, seed)
+        return self._stream(text, ref, seed)
+
+    def _chunked(self, text: str, ref: str, seed: int | None) -> np.ndarray:
+        """分割合成: 塊ごとに同じ経路で合成し、``last_metrics`` は塊ごとのものをまとめる。"""
+        from ..chunking import synthesize_in_chunks
+        from ..synth import collect_audio
+
+        assert self.chunking is not None
+
+        def one(chunk_text: str, chunk_seed: int | None) -> tuple[np.ndarray, int, dict[str, Any]]:
+            self.last_metrics = {}
+            wav = collect_audio(self._dispatch(chunk_text, ref, chunk_seed))
+            return wav, self.sample_rate, dict(self.last_metrics)
+
+        wav, _, info = synthesize_in_chunks(one, text, seed, self.chunking)
+        self.last_metrics = info
+        return wav
 
     # -- backends --------------------------------------------------------------------------
 
@@ -217,6 +249,11 @@ def create(
     num_threads: int | None = None,
     compile_dit: bool = False,
     repo_root: str | None = None,
+    chunk_max_chars: int | None = None,
+    chunk_sentence_gap_s: float = DEFAULT_SENTENCE_GAP_S,
+    chunk_clause_gap_s: float = DEFAULT_CLAUSE_GAP_S,
+    chunk_clause_end: str = "none",
+    chunk_text_format: str = "auto",
 ) -> HojoTorchSynthesizer:
     """Load Hojo-TTS-Light V2 (PyTorch) and return a Synthesizer.
 
@@ -236,8 +273,21 @@ def create(
         compile_dit: ``engine`` on CPU only: ``torch.compile`` the DiT sampler (upstream
             ``CPU_COMPILE_DIT``; needs a working inductor toolchain, off by default).
         repo_root: checkout holding the upstream ``model/`` / ``utils/`` / ``onnx/`` code.
+        chunk_max_chars: 分割合成（既定 ``None`` = 無効）。この文字数を超える入力を文末と句の
+            切れ目で分け、塊ごとに同じ参照音声で合成して無音を挟んでつなぐ
+            （:mod:`hojo_jp.eval.chunking`）。有効なときは 1 つの配列を返す（ストリームにしない）。
+        chunk_sentence_gap_s / chunk_clause_gap_s: 文 / 句の切れ目に挟む無音（秒）。
+        chunk_clause_end: 句の切れ目で切った塊の末尾。``none``（既定）/ ``period`` / ``keep``。
+        chunk_text_format: ``auto``（既定。D 案の記号で判定）/ ``D`` / ``raw``。
     """
     _common.check_choice("backend", backend, BACKENDS)
+    chunking = make_chunk_config(
+        chunk_max_chars,
+        sentence_gap_s=chunk_sentence_gap_s,
+        clause_gap_s=chunk_clause_gap_s,
+        clause_end=chunk_clause_end,
+        text_format=chunk_text_format,
+    )
     _common.check_choice("device", device, DEVICES)
     _common.check_choice("dtype", dtype, DTYPES)
     _common.check_choice("diffusion_steps", int(diffusion_steps), (1, 2, 4))
@@ -313,6 +363,7 @@ def create(
         generation=generation,
         checkpoint=str(ckpt_path) if ckpt_path is not None else None,
         engine=engine,
+        chunking=chunking,
     )
 
 

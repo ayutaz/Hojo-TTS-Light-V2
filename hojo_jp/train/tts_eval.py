@@ -10,6 +10,7 @@ Config (``eval.hooks``)::
         asr: {backend: hf_whisper, model: kotoba-whisper-v2.0, device: cuda, max_new_tokens: 128}
         quick_per_category: 5     # usual eval: 5 sentences per category (30 per condition)
         full_every: 5000          # every N steps and at the end: the whole set
+        chunk_max_chars: null     # 分割合成（既定は無効）。例 40: 40 字を超える入力を文・句で分ける
 
 Memory (RTX 4090 24 GB, training peaks at 18-21 GB):
 
@@ -39,6 +40,13 @@ Outputs:
   CER, stop reason, duration).
 * ``<run>/eval/step-XXXXXXXX/audio/<condition>/<id>.wav``: the first ``save_audio`` sentences.
 * Trainer log (``metrics.jsonl``, ``kind: eval``): ``eval/<condition>/cer_reading`` etc.
+
+Chunked synthesis (``chunk_max_chars``, off by default): an input longer than
+``chunk_max_chars`` characters is split at sentence ends and then at pauses
+(:mod:`hojo_jp.eval.chunking`), every chunk is synthesized with the same reference audio
+(seed: :func:`hojo_jp.eval.chunking.chunk_seed`) and the audio is joined with silence. The row
+then also has ``n_chunks``, ``chunk_stop_fail`` and ``chunks`` (per-chunk text / stop reason).
+With ``chunk_max_chars: null`` nothing changes. 使い方: docs/evaluation/chunked-synthesis.md
 """
 
 from __future__ import annotations
@@ -57,6 +65,13 @@ import torch
 from loguru import logger
 from torch import nn
 
+from hojo_jp.eval.chunking import (
+    DEFAULT_CLAUSE_GAP_S,
+    DEFAULT_SENTENCE_GAP_S,
+    ChunkConfig,
+    make_chunk_config,
+    synthesize_in_chunks,
+)
 from hojo_jp.train.hooks import EvalContext
 from hojo_jp.train.registry import import_object
 
@@ -142,14 +157,36 @@ class HojoArSynthesizer:
         max_audio_seconds: float = 20.0,
         max_decode_length: int = 750,
         quiet: bool = True,
+        chunk_max_chars: int | None = None,
+        chunk_sentence_gap_s: float = DEFAULT_SENTENCE_GAP_S,
+        chunk_clause_gap_s: float = DEFAULT_CLAUSE_GAP_S,
+        chunk_clause_end: str = "none",
+        chunk_text_format: str = "auto",
     ) -> None:
         self.diffusion_steps = int(diffusion_steps)
         self.stop_threshold = float(stop_threshold)
         self.max_audio_seconds = float(max_audio_seconds)
         self.max_decode_length = int(max_decode_length)
         self.quiet = quiet
+        #: ``None``: no chunking (one call per sentence, the original behaviour).
+        self.chunking: ChunkConfig | None = make_chunk_config(
+            chunk_max_chars,
+            sentence_gap_s=chunk_sentence_gap_s,
+            clause_gap_s=chunk_clause_gap_s,
+            clause_end=chunk_clause_end,
+            text_format=chunk_text_format,
+        )
 
     def __call__(
+        self, model: nn.Module, text: str, reference_audio: str, seed: int, ctx: EvalContext
+    ) -> tuple[np.ndarray, int, dict[str, Any]]:
+        if self.chunking is None:
+            return self._synthesize_one(model, text, reference_audio, seed, ctx)
+        return ChunkedSynthesizer(self._synthesize_one, self.chunking)(
+            model, text, reference_audio, seed, ctx
+        )
+
+    def _synthesize_one(
         self, model: nn.Module, text: str, reference_audio: str, seed: int, ctx: EvalContext
     ) -> tuple[np.ndarray, int, dict[str, Any]]:
         from hojo_jp.export._upstream import ensure_repo_on_path
@@ -181,6 +218,27 @@ class HojoArSynthesizer:
         sr = int(getattr(getattr(model, "wav_encoder", None), "sample_rate", 24000))
         info = {"frames": int(latents.shape[0]), "stop_reason": str(reason)}
         return np.asarray(wav.reshape(-1).numpy(), dtype=np.float32), sr, info
+
+
+class ChunkedSynthesizer:
+    """Chunked synthesis around any :data:`SynthesizeFn` (see :mod:`hojo_jp.eval.chunking`).
+
+    Every chunk gets the same model, reference audio and context; the seed of chunk ``k`` is
+    :func:`hojo_jp.eval.chunking.chunk_seed` (chunk 0 keeps the sentence's seed).
+    """
+
+    def __init__(self, inner: SynthesizeFn, config: ChunkConfig) -> None:
+        self.inner = inner
+        self.config = config
+
+    def __call__(
+        self, model: nn.Module, text: str, reference_audio: str, seed: int, ctx: EvalContext
+    ) -> tuple[np.ndarray, int, dict[str, Any]]:
+        def one(chunk_text: str, chunk_seed: int | None) -> tuple[np.ndarray, int, dict[str, Any]]:
+            use = seed if chunk_seed is None else chunk_seed
+            return self.inner(model, chunk_text, reference_audio, use, ctx)
+
+        return synthesize_in_chunks(one, text, seed, self.config)
 
 
 @contextlib.contextmanager
@@ -293,6 +351,11 @@ class ReadingCerEvalHook:
         synthesizer_kwargs: Mapping[str, Any] | None = None,
         guidance: float | None = None,
         bind_sampling: bool = True,
+        chunk_max_chars: int | None = None,
+        chunk_sentence_gap_s: float = DEFAULT_SENTENCE_GAP_S,
+        chunk_clause_gap_s: float = DEFAULT_CLAUSE_GAP_S,
+        chunk_clause_end: str = "none",
+        chunk_text_format: str = "auto",
     ) -> None:
         from hojo_jp.eval.manifest import load_eval_set
 
@@ -329,6 +392,14 @@ class ReadingCerEvalHook:
         self.log_file = log_file
         self.guidance = guidance
         self.bind_sampling = bind_sampling
+        # Chunked synthesis (None: off, the original one-call-per-sentence behaviour).
+        self.chunking: ChunkConfig | None = make_chunk_config(
+            chunk_max_chars,
+            sentence_gap_s=chunk_sentence_gap_s,
+            clause_gap_s=chunk_clause_gap_s,
+            clause_end=chunk_clause_end,
+            text_format=chunk_text_format,
+        )
         if synthesizer is None:
             self.synth: SynthesizeFn = HojoArSynthesizer(
                 diffusion_steps=diffusion_steps,
@@ -340,6 +411,8 @@ class ReadingCerEvalHook:
             self.synth = import_object(synthesizer)(**dict(synthesizer_kwargs or {}))
         else:
             self.synth = synthesizer
+        if self.chunking is not None:
+            self.synth = ChunkedSynthesizer(self.synth, self.chunking)
 
     # -- selection -------------------------------------------------------------------------
 
@@ -483,6 +556,8 @@ class ReadingCerEvalHook:
             "synth_s": t_synth,
             "asr_s": t_asr,
         }
+        if self.chunking is not None:  # only when on: the log is unchanged otherwise
+            meta["chunking"] = self.chunking.describe()
         log_path = ctx.output_dir.parent.parent / self.log_file
         log_path.parent.mkdir(parents=True, exist_ok=True)
         with log_path.open("a", encoding="utf-8") as fh:
@@ -563,11 +638,21 @@ def summarize(rows: Sequence[Mapping[str, Any]], *, seed: int = 42) -> dict[str,
     out["synth_s"] = float(sum(float(r.get("synth_s", 0.0)) for r in rows))
     audio = sum(durs)
     out["synth_rtf"] = out["synth_s"] / audio if audio else float("nan")
+    chunked = [r for r in rows if "n_chunks" in r]
+    if chunked:  # chunked synthesis only (absent otherwise)
+        n_chunks = sum(int(r["n_chunks"]) for r in chunked)
+        out["n_chunks_mean"] = n_chunks / len(chunked)
+        out["chunk_stop_fail_rate"] = (
+            sum(int(r.get("chunk_stop_fail", 0)) for r in chunked) / n_chunks
+            if n_chunks
+            else float("nan")
+        )
     return out
 
 
 __all__ = [
     "AsrRunner",
+    "ChunkedSynthesizer",
     "Condition",
     "HojoArSynthesizer",
     "ReadingCerEvalHook",

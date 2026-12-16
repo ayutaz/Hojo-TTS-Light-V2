@@ -1,0 +1,432 @@
+"""分割合成: 長い入力を文と句の切れ目で分け、塊ごとに合成して無音を挟んでつなぐ。
+
+J1 の学習データは 99.9% が 20 秒未満なので、70〜80 字（23〜28 秒）の文では停止ヘッドが
+働かず、文字数の上限まで生成してしまう（step 20,000 の long で読み CER 30.9%）。分割合成は
+その対策の評価用オプションで、既定では無効（``max_chars=None`` のとき呼び出し側は何もしない）。
+
+入力は 2 種類:
+
+* D 案（``マ'ドオ/アケル'ト|ツメタイ'/カゼガ/ヘヤ'ニ/ハ'イッテキタ。``）。句の切れ目は ``|``。
+* 生テキスト（``窓を開けると、冷たい風が部屋に入ってきた。``）。句の切れ目は ``、`` など。
+
+分け方:
+
+1. 全体が ``max_chars`` 以下なら分けない（入力をそのまま 1 つの塊にする）。
+2. 文末（``。？！?!`` など、:data:`hojo_jp.text.symbols.SENTENCE_MARKS`）で文に分ける。
+   上限に収まる文は、隣の文と上限まで貪欲に詰めて 1 つの塊にする。
+3. 上限を超える文は、句の切れ目（D 案は ``|``、生テキストは ``、，,；;``）で句に分け、
+   上限を超えないように貪欲に詰める。句 1 つで上限を超えるときは、それ以上は分けない
+   （アクセント句の途中で切ると読みと抑揚が崩れるため）。
+
+文字数は「文字（Unicode の L*）と数字（N*）」だけを数える。D 案の記号 ``' / | #``、
+文末記号、読点、括弧、空白は数えない。D 案ではカナの文字数（拗音の小書きも 1 字）になる。
+
+句の切れ目で切った塊の末尾（``clause_end``）は、既定では **何も付けない**（``"none"``）。理由:
+
+* D 案の描画（``hojo_jp.text.render._layout``）は、文の最後にある読点を文末記号にせず
+  消す（``_marks(["、"]) == ""``）。つまり「雪の降る夜に、」を単独で D 案にすると
+  ``ユキノ/フ'ル/ヨ'ルニ`` になり、末尾に ``|`` も ``。`` も付かない。分けた塊を
+  「その部分だけを frontend に通したときの入力」と同じ形にしておくと、学習と推論の
+  表記が食い違わない（AGENTS.md の R-045/R-062 の罠）。
+* 末尾の ``|`` は描画が出さない形なので、学習データに一度も現れない（分布の外）。
+* ``。`` を補うと、文の途中の句に文末の下降調と文末の引き延ばしを付けることを
+  モデルに指示することになる。「〜ので」「〜が」「〜て」のような続く句は、語そのものが
+  続きを示すので、記号なしの方が句末らしい抑揚になると見込む。
+* 生テキストも同じ規則（末尾の ``、`` を消す）にして、D と raw の条件で塊の形を揃える。
+
+一方、学習データの大半（ローカルで確かめられた JSUT では 99.6%）は ``。`` で終わるので、
+停止ヘッドは ``。`` の後で止まる方を多く学んでいる。停止のしやすさを優先したいときは
+``clause_end="period"``、記号を残すときは ``"keep"`` を選べる（docs/evaluation/chunked-synthesis.md）。
+
+塊の間には無音を挟む（文の切れ目は ``sentence_gap_s``、句の切れ目は ``clause_gap_s``）。
+学習では発話の後に 0.48 秒の無音（``pad_silence_frames: 6``）を置いてから止めているので、
+塊の末尾にはもともと無音が付くことが多い。既定の値はそれを見込んで短くしてある。
+
+このモジュールは numpy と標準ライブラリだけを使う（adapter を軽く import できるように）。
+"""
+
+from __future__ import annotations
+
+import unicodedata
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Literal
+
+import numpy as np
+
+from hojo_jp.text import symbols
+
+ClauseEnd = Literal["none", "period", "keep"]
+TextFormat = Literal["auto", "D", "raw"]
+Boundary = Literal["sentence", "clause", "end"]
+
+CLAUSE_ENDS: tuple[str, ...] = ("none", "period", "keep")
+TEXT_FORMATS: tuple[str, ...] = ("auto", "D", "raw")
+
+#: 文末記号（``。．.｡？?！!``）。
+SENTENCE_END_CHARS: frozenset[str] = frozenset(symbols.SENTENCE_MARKS)
+#: 閉じ括弧・引用符。直前の文末記号では文を切らない。
+CLOSING_CHARS: frozenset[str] = frozenset('」』）)］]】〉》〕”"’')
+#: 句の切れ目（D 案）。
+PAUSE_D: frozenset[str] = frozenset(symbols.PAUSE)
+#: 句の切れ目（生テキスト）。
+PAUSE_RAW: frozenset[str] = frozenset("、，,；;")
+#: D 案だけに現れる記号（自動判定に使う）。
+D_MARKERS: frozenset[str] = frozenset(
+    symbols.ACCENT + symbols.PHRASE_BOUNDARY + symbols.PAUSE + symbols.UNKNOWN_ACCENT
+)
+
+#: 既定の無音の長さ（秒）。塊の末尾の学習済みの無音（約 0.48 秒）に足される。
+DEFAULT_SENTENCE_GAP_S = 0.2
+DEFAULT_CLAUSE_GAP_S = 0.0
+
+
+@dataclass(frozen=True)
+class ChunkConfig:
+    """分割合成の設定。``max_chars`` は塊 1 つの文字数の上限（:func:`count_chars` で数える）。"""
+
+    max_chars: int
+    sentence_gap_s: float = DEFAULT_SENTENCE_GAP_S
+    clause_gap_s: float = DEFAULT_CLAUSE_GAP_S
+    clause_end: ClauseEnd = "none"
+    text_format: TextFormat = "auto"
+
+    def __post_init__(self) -> None:
+        if isinstance(self.max_chars, bool) or int(self.max_chars) < 1:
+            raise ValueError(f"max_chars must be a positive int, got {self.max_chars!r}")
+        if self.sentence_gap_s < 0 or self.clause_gap_s < 0:
+            raise ValueError("sentence_gap_s / clause_gap_s must be >= 0")
+        if self.clause_end not in CLAUSE_ENDS:
+            raise ValueError(f"clause_end must be one of {CLAUSE_ENDS}, got {self.clause_end!r}")
+        if self.text_format not in TEXT_FORMATS:
+            raise ValueError(f"text_format must be one of {TEXT_FORMATS}, got {self.text_format!r}")
+
+    def describe(self) -> dict[str, Any]:
+        return {
+            "chunk_max_chars": int(self.max_chars),
+            "chunk_sentence_gap_s": float(self.sentence_gap_s),
+            "chunk_clause_gap_s": float(self.clause_gap_s),
+            "chunk_clause_end": self.clause_end,
+            "chunk_text_format": self.text_format,
+        }
+
+
+def make_chunk_config(
+    max_chars: int | None,
+    *,
+    sentence_gap_s: float = DEFAULT_SENTENCE_GAP_S,
+    clause_gap_s: float = DEFAULT_CLAUSE_GAP_S,
+    clause_end: str = "none",
+    text_format: str = "auto",
+) -> ChunkConfig | None:
+    """``max_chars`` が ``None``（または 0 以下）なら ``None``（分割しない）。"""
+    if max_chars is None or int(max_chars) <= 0:
+        return None
+    return ChunkConfig(
+        max_chars=int(max_chars),
+        sentence_gap_s=float(sentence_gap_s),
+        clause_gap_s=float(clause_gap_s),
+        clause_end=clause_end,  # type: ignore[arg-type]  # validated in __post_init__
+        text_format=text_format,  # type: ignore[arg-type]
+    )
+
+
+@dataclass(frozen=True)
+class TextChunk:
+    """分けた塊。``boundary`` は塊の **後ろ** の切れ目（最後の塊は ``"end"``）。"""
+
+    text: str
+    boundary: Boundary
+    n_chars: int
+
+
+# --------------------------------------------------------------------------- text
+
+
+def count_chars(text: str) -> int:
+    """文字（L*）と数字（N*）の数。D 案の ``' / | #``、句読点、括弧、空白は数えない。"""
+    return sum(1 for ch in text if unicodedata.category(ch)[0] in "LN")
+
+
+def detect_format(text: str) -> Literal["D", "raw"]:
+    """D 案の記号（``' / | #``）を含めば ``"D"``、含まなければ ``"raw"``。"""
+    return "D" if any(ch in D_MARKERS for ch in text) else "raw"
+
+
+def _is_sentence_end(text: str, i: int) -> bool:
+    ch = text[i]
+    if ch not in SENTENCE_END_CHARS:
+        return False
+    if ch == ".":  # 3.14 の小数点は文末ではない
+        prev = text[i - 1] if i > 0 else ""
+        nxt = text[i + 1] if i + 1 < len(text) else ""
+        if prev.isdigit() and nxt.isdigit():
+            return False
+    return True
+
+
+def split_sentences(text: str) -> list[str]:
+    """文末記号（の連続）までを 1 文として分ける。空白は前後を落とす。
+
+    閉じ括弧の直前の文末記号（「行く。」と言った）は、括弧の中の文末なので切らない。
+    """
+    out: list[str] = []
+    start = 0
+    i = 0
+    n = len(text)
+    while i < n:
+        if _is_sentence_end(text, i):
+            j = i + 1
+            while j < n and text[j] in SENTENCE_END_CHARS:
+                j += 1
+            if j < n and text[j] in CLOSING_CHARS:
+                i = j
+                continue
+            piece = text[start:j].strip()
+            if piece:
+                out.append(piece)
+            start = i = j
+            continue
+        i += 1
+    rest = text[start:].strip()
+    if rest:
+        out.append(rest)
+    return out
+
+
+def _split_clauses(sentence: str, pauses: frozenset[str]) -> list[str]:
+    """句の切れ目の記号までを 1 句とする（記号は左の句の末尾に残す）。"""
+    out: list[str] = []
+    start = 0
+    for i, ch in enumerate(sentence):
+        if ch in pauses:
+            j = i + 1
+            if sentence[start:j].strip():
+                out.append(sentence[start:j])
+            start = j
+    if sentence[start:].strip():
+        out.append(sentence[start:])
+    return out
+
+
+def _finish_clause(text: str, pauses: frozenset[str], clause_end: str) -> str:
+    """句の切れ目で切った塊の末尾を ``clause_end`` に従って整える。"""
+    body = text.rstrip()
+    trail = ""
+    while body and body[-1] in pauses:
+        trail = body[-1] + trail
+        body = body[:-1].rstrip()
+    if clause_end == "keep":
+        return body + trail
+    if clause_end == "period":
+        return body + symbols.DEFAULT_FINAL_MARK
+    return body
+
+
+def _pack(pieces: Sequence[str], max_chars: int) -> list[str]:
+    """隣り合う断片を ``max_chars`` を超えないように貪欲に詰める（1 つで超える断片はそのまま）。"""
+    out: list[str] = []
+    acc = ""
+    for piece in pieces:
+        if acc and count_chars(acc + piece) > max_chars:
+            out.append(acc)
+            acc = piece
+        else:
+            acc += piece
+    if acc:
+        out.append(acc)
+    return out
+
+
+def split_text(
+    text: str,
+    max_chars: int,
+    *,
+    clause_end: str = "none",
+    text_format: str = "auto",
+) -> list[TextChunk]:
+    """``text`` を ``max_chars`` 字以下の塊に分ける（モジュールの docstring を参照）。
+
+    全体が上限以下なら ``[TextChunk(text, "end", n)]``（入力をそのまま返す）。
+    """
+    if clause_end not in CLAUSE_ENDS:
+        raise ValueError(f"clause_end must be one of {CLAUSE_ENDS}, got {clause_end!r}")
+    if text_format not in TEXT_FORMATS:
+        raise ValueError(f"text_format must be one of {TEXT_FORMATS}, got {text_format!r}")
+    if int(max_chars) < 1:
+        raise ValueError(f"max_chars must be >= 1, got {max_chars!r}")
+    total = count_chars(text)
+    if total <= max_chars:
+        return [TextChunk(text, "end", total)]
+    fmt = detect_format(text) if text_format == "auto" else text_format
+    pauses = PAUSE_D if fmt == "D" else PAUSE_RAW
+
+    # (塊の文字列, 後ろの切れ目) を文ごとに作る。収まる文どうしは詰める。
+    pieces: list[tuple[str, Boundary]] = []
+    whole: list[str] = []  # 上限に収まる文が続く間、ここにためる
+
+    def flush_whole() -> None:
+        for packed in _pack(whole, max_chars):
+            pieces.append((packed, "sentence"))
+        whole.clear()
+
+    for sentence in split_sentences(text):
+        if count_chars(sentence) <= max_chars:
+            whole.append(sentence)
+            continue
+        flush_whole()
+        clauses = _pack(_split_clauses(sentence, pauses), max_chars)
+        for k, clause in enumerate(clauses):
+            if k + 1 < len(clauses):
+                pieces.append((_finish_clause(clause, pauses, clause_end), "clause"))
+            else:
+                pieces.append((clause, "sentence"))
+    flush_whole()
+
+    chunks = [TextChunk(t, b, count_chars(t)) for t, b in pieces if t.strip()]
+    if not chunks:
+        return [TextChunk(text, "end", total)]
+    last = chunks[-1]
+    chunks[-1] = TextChunk(last.text, "end", last.n_chars)
+    return chunks
+
+
+# --------------------------------------------------------------------------- synthesis
+
+
+def chunk_seed(seed: int | None, index: int) -> int | None:
+    """塊 ``index`` の seed。最初の塊は ``seed`` のまま（分けない文の結果と一致させる）。
+
+    2 つ目以降は ``seed`` から決まる別の値にする（隣の文の seed ``seed+1`` とは重ならない）。
+    ``None`` は ``None``（RNG に触らない）。
+    """
+    if seed is None:
+        return None
+    if index == 0:
+        return int(seed)
+    return (int(seed) + 1_000_003 * int(index)) % (2**31 - 1)
+
+
+def concat_with_gaps(
+    wavs: Sequence[np.ndarray],
+    chunks: Sequence[TextChunk],
+    sample_rate: int,
+    *,
+    sentence_gap_s: float,
+    clause_gap_s: float,
+) -> np.ndarray:
+    """塊の音声を、切れ目の種類に応じた長さの無音を挟んでつなぐ。"""
+    if len(wavs) != len(chunks):
+        raise ValueError("wavs and chunks differ in length")
+    parts: list[np.ndarray] = []
+    for k, (wav, chunk) in enumerate(zip(wavs, chunks, strict=True)):
+        parts.append(np.asarray(wav, dtype=np.float32).reshape(-1))
+        if k + 1 < len(chunks):
+            gap = sentence_gap_s if chunk.boundary == "sentence" else clause_gap_s
+            n = int(round(gap * sample_rate))
+            if n > 0:
+                parts.append(np.zeros(n, dtype=np.float32))
+    if not parts:
+        return np.zeros(0, dtype=np.float32)
+    return np.concatenate(parts).astype(np.float32, copy=False)
+
+
+def merge_chunk_infos(
+    chunks: Sequence[TextChunk],
+    infos: Sequence[Mapping[str, Any]],
+    *,
+    seeds: Sequence[int | None],
+    durations_s: Sequence[float],
+) -> dict[str, Any]:
+    """塊ごとの info を 1 つにまとめる。
+
+    * ``stop_reason``: 全部の塊が止まった（``stop_at_*``）なら最後の塊のもの。止まらなかった
+      塊があれば、その最初の塊のもの（``summarize`` の ``stop_fail_rate`` は文単位で数える）。
+    * ``frames``: 合計。
+    * ``chunk_stop_fail``: 止まらなかった塊の数。``chunks``: 塊ごとの text・info・seed・長さ。
+    """
+    per: list[dict[str, Any]] = []
+    for chunk, info, seed, dur in zip(chunks, infos, seeds, durations_s, strict=True):
+        per.append(
+            {
+                "text": chunk.text,
+                "boundary": chunk.boundary,
+                "n_chars": chunk.n_chars,
+                "seed": seed,
+                "duration_s": float(dur),
+                **dict(info),
+            }
+        )
+    reasons = [str(i.get("stop_reason")) for i in infos if "stop_reason" in i]
+    out: dict[str, Any] = {}
+    if reasons:
+        failed = [r for r in reasons if not r.startswith("stop_at")]
+        out["stop_reason"] = failed[0] if failed else reasons[-1]
+        out["chunk_stop_fail"] = len(failed)
+    frames = [i["frames"] for i in infos if isinstance(i.get("frames"), (int, np.integer))]
+    if frames:
+        out["frames"] = int(sum(frames))
+    out["n_chunks"] = len(chunks)
+    out["chunks"] = per
+    return out
+
+
+#: ``(text, seed) -> (wav, sample_rate, info)``: 1 つの塊を合成する関数。
+SynthesizeOne = Callable[[str, int | None], tuple[np.ndarray, int, Mapping[str, Any]]]
+
+
+def synthesize_in_chunks(
+    synthesize_one: SynthesizeOne,
+    text: str,
+    seed: int | None,
+    config: ChunkConfig,
+) -> tuple[np.ndarray, int, dict[str, Any]]:
+    """``text`` を分け、塊ごとに ``synthesize_one`` を呼んで音声をつなぐ。
+
+    塊はどれも同じ参照音声で合成する（参照音声は ``synthesize_one`` が閉じ込めて持つ）。
+    seed は :func:`chunk_seed`。塊の合成で例外が出たら、そのまま上に投げる（文の失敗）。
+    """
+    chunks = split_text(
+        text, config.max_chars, clause_end=config.clause_end, text_format=config.text_format
+    )
+    wavs: list[np.ndarray] = []
+    infos: list[Mapping[str, Any]] = []
+    seeds: list[int | None] = []
+    durs: list[float] = []
+    sr = 0
+    for k, chunk in enumerate(chunks):
+        s = chunk_seed(seed, k)
+        wav, rate, info = synthesize_one(chunk.text, s)
+        if sr and rate != sr:
+            raise ValueError(f"sample rate changed between chunks: {sr} -> {rate}")
+        sr = int(rate)
+        w = np.asarray(wav, dtype=np.float32).reshape(-1)
+        wavs.append(w)
+        infos.append(info)
+        seeds.append(s)
+        durs.append(len(w) / sr if sr else 0.0)
+    joined = concat_with_gaps(
+        wavs,
+        chunks,
+        sr,
+        sentence_gap_s=config.sentence_gap_s,
+        clause_gap_s=config.clause_gap_s,
+    )
+    return joined, sr, merge_chunk_infos(chunks, infos, seeds=seeds, durations_s=durs)
+
+
+__all__ = [
+    "CLAUSE_ENDS",
+    "TEXT_FORMATS",
+    "ChunkConfig",
+    "TextChunk",
+    "chunk_seed",
+    "concat_with_gaps",
+    "count_chars",
+    "detect_format",
+    "make_chunk_config",
+    "merge_chunk_infos",
+    "split_sentences",
+    "split_text",
+    "synthesize_in_chunks",
+]

@@ -53,6 +53,7 @@ K は 1 フレームあたりの時刻 t のサンプル数（`TTS_AUDIO_DIFFUSI
   - `<run>/eval_reading.jsonl` に、評価ごと・条件ごとの集計（読み CER と 95% 信頼区間、カテゴリ別、停止の失敗率 `stop_fail_rate`、合成と ASR の時間）が 1 行ずつ入る。
   - 文ごとの結果（入力、ASR の結果、CER、停止の理由）は `<run>/eval/step-XXXXXXXX/rows_<条件>.jsonl`。
   - 音声は `<run>/eval/step-XXXXXXXX/audio/` に条件ごと 4 本（git に入れない。外部に公開しない）。
+- 長い文（long）は停止せずに上限まで生成しやすい（step 20,000 で long の読み CER 30.9%）。文と句で分けて合成する評価（分割合成）はフックの `chunk_max_chars` で有効にできる（既定は無効。既存の config は変えていない）。学習を止めずに checkpoint を分割あり・なしで評価する手順は [chunked-synthesis.md](../evaluation/chunked-synthesis.md) の 6.3 節。
 - 判断の注意: 30 文の値は傾向を見るためのもの。順位や成功の判断は full の 120 文と、のちの 600 文評価（信頼区間つき）で行う。loss だけで成功と判断しない。
 
 ## 4. K=10 との比較

@@ -110,7 +110,7 @@ log:
     stop_head: ["stop_predictor.*"]
 
 eval:
-  every: 500
+  every: 2000                    # H100 で 500 step は約 1 分、初期の quick 評価は 85 秒（2026-12-16 実測）。2000 に広げた
   at_end: true
   hooks:
     - target: hojo_jp.train.tts_eval:ReadingCerEvalHook
@@ -127,6 +127,6 @@ eval:
         diffusion_steps: 1
         seed: 42
         quick_per_category: 5      # 通常の評価は各カテゴリ 5 文（6 カテゴリ × 5 = 30 文/条件）
-        full_every: 5000           # この倍数の step と最後は 120 文すべて
+        full_every: 10000          # この倍数の step と最後は 120 文すべて
         save_audio: 4              # 条件ごとに保存する音声の数（<run>/eval/step-*/audio/、git に入れない）
         max_audio_seconds: 20      # 停止しないときの上限は 2 倍の 40 秒（上流の生成長の見積もり）

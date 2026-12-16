@@ -35,7 +35,7 @@ t0=$(date +%s)
 
 if [ "${SKIP_EXPORT:-0}" != 1 ]; then
   echo "== 1. export-text on $ID"
-  "${VAST[@]}" exec "$ID" --timeout 1800 -- \
+  "${VAST[@]}" exec --timeout 1800 "$ID" -- \
     .venv/bin/python -m hojo_jp.data.merge export-text "$DATA" --out "$DATA/mecari/input.jsonl"
 fi
 
@@ -65,5 +65,5 @@ echo "== 5. relay text/ -> $ID:$DATA/text"
 "${VAST[@]}" relay "local:$WORK/text" "$ID:$DATA"
 
 echo "== 6. check on $ID"
-"${VAST[@]}" exec "$ID" --timeout 1800 -- .venv/bin/python -m hojo_jp.data.merge check "$DATA"
+"${VAST[@]}" exec --timeout 1800 "$ID" -- .venv/bin/python -m hojo_jp.data.merge check "$DATA"
 echo "done in $(( $(date +%s) - t0 )) s (失敗の内訳: $WORK/analysed.jsonl.failures.jsonl)"

@@ -163,7 +163,9 @@ class HojoArSynthesizer:
         quiet: Any = (
             _silenced() if self.quiet else contextlib.nullcontext()
         )  # tqdm bar + status lines per sentence
-        with quiet, ctx.precision.autocast():
+        # fp32 like the published inference: under the training bf16 autocast the reference
+        # mel's cuFFT fails ("cuFFT doesn't support tensor of type: BFloat16", 2026-12-16).
+        with quiet, torch.autocast(device_type=ctx.device.type, enabled=False):
             latents, reason = offline.generate_voice_clone(
                 model,
                 text,

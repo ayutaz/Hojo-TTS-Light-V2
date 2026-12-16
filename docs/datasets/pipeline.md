@@ -1,0 +1,189 @@
+# 音声の前処理パイプライン（`hojo_jp.data.pipeline`）
+
+- 作成日: 2026-12-16
+- コード: `hojo_jp/data/pipeline/`、テスト: `tests/data/pipeline/`、設定: `configs/data/`
+- 実行: `python -m hojo_jp.data.pipeline --config configs/data/xxx.yaml`（リポジトリのルートから。上流の `model/` を import するため）
+
+## 1. 全体の流れ
+
+入力は `RawUtterance`（`source, utt_id, speaker_key, audio(float32 mono), sample_rate, text, text_source, meta`）の列です。ローダは別担当の `hojo_jp.data.sources` にあり、パイプラインは形（`types.RawUtteranceLike`）と `Source` プロトコル（`list_shards()` / `iter_utterances(shard=, limit=)`）だけに依存します。
+
+| `source.kind` | 内容 |
+|---|---|
+| `source` | `target: "hojo_jp.data.sources.gol:GolSource"` と `kwargs` でアダプタを作り、`shards`（省略時は `list_shards()`）の順に読む。`limit_per_shard` も指定可 |
+| `python` | `target: "module:callable"` が返す任意の iterable |
+| `audio_dir` | 手元の wav/flac と任意の書き起こし JSONL（確認用） |
+| `synthetic` | 合成音（テストとベンチマーク用） |
+
+段階は次の順に実行します。どれも設定の節を消すか `enabled: false` にすれば止まります。
+
+| 段階 | モジュール | 内容 | 主な落とす理由 |
+|---|---|---|---|
+| resample | `audio.py` | 24 kHz へ変換（torchaudio の sinc、kaiser_best 相当） | `low_sample_rate`（任意） |
+| trim | `audio.py` | 先頭と末尾の無音を切る（Silero VAD v5 の ONNX、または簡易なエネルギー判定）。途中のポーズは残す | `no_speech` |
+| loudness | `audio.py` | BS.1770-4 の積分ラウドネスで -23 LUFS に。ピークは -1 dBFS を超えないよう利得を下げる（リミッタは掛けない） | `silent` |
+| length | `audio.py` | 1〜20 秒 | `too_short` / `too_long` |
+| text | `text.py` | `hojo_jp.text`（Mecari）で解析し、解析 JSON と読みを付ける。秒/文字で音声とテキストの対応を確かめる | `empty_text` / `no_lexical_content` / `analysis_failed` / `text_audio_length_mismatch` |
+| quality | `quality.py` | DNSMOS P.835、クリッピング、WADA-SNR、BGM・効果音・複数話者の簡易判定 | `low_dnsmos` / `clipping` / `low_snr` / `bgm_suspected` / `multi_speaker_suspected` など |
+| asr | `asr.py` | ASR（既定は kotoba-whisper-v2.0）で書き起こし、読み CER と素 CER で原文との一致を測る | `asr_mismatch` / `too_long_for_asr` / `asr_failed` |
+| features | `features.py` | AudioVAE の mu `[T,64]` と ECAPA の埋め込み 256 次元を一括で作る | `nonfinite_latent` など |
+
+- 各段階は、生きている発話だけを受け取り、`accept` か `reject(理由, 詳細)` を記録します。落とした発話も消さずに `records/` に理由つきで残すので、段階ごとの採用率を後から数えられます。
+- 処理は `batch_size` 件ずつ全段階に通し、終わった発話は波形のハッシュを取ってから波形を捨てます（メモリを抑えるため）。
+
+## 2. 出力形式（CuteTTS-jp の `shard-v1` に揃えた）
+
+```
+<output_dir>/
+  manifest.json                 データセットのバージョン、設定のハッシュ、コードの commit、ソース shard 一覧、合計
+  latents/meta.json             VAE latent の store（CuteTTS-jp の LatentCacheReader でそのまま読める）
+  latents/shard-00000.bin|.idx
+  speaker/meta.json             ECAPA の store（SpeakerEmbeddingCacheReader でそのまま読める）
+  speaker/shard-00000.bin|.idx
+  manifest/shard-00000.jsonl    採用した発話（CuteTTS-jp の Utterance の列＋追加の列）
+  text/shard-00000.jsonl        読みと Mecari 解析 JSON（utterance_id で対応）
+  records/shard-00000.jsonl     全入力の判定（段階ごとの accept/reject、理由、測定値）
+  shards/shard-00000.done.json  完了マーカーと shard の統計
+  stats/summary.json            スループットと採用率の集計
+  splits/assignments.jsonl      後処理（重複排除・話者クラスタ・split）の結果
+  splits/report.json
+```
+
+- `.bin` はヘッダの無い little-endian float16 の連結で、1 発話が `[T,64]`（speaker は `[1,256]`）。`.idx` は `"<utterance_id>\t<byte offset>\t<行数>\n"`。`meta.json` は CuteTTS-jp の `CacheMeta` と同じキー（`vae_checkpoint_sha256`、`preprocessing_version`、`sample_rate`、`latent_dim`、`dtype`）に `cache_format: "shard-v1"`、`record_kind`、`row_dim`、`frame_rate` を足したもの。`vae_checkpoint_sha256` には Hojo の `cuda/audio_vae/model.safetensors` の sha256（`8bccc2c2…cfe9`）が入ります。
+- **latent は正規化前の posterior mean（mu）**です。`speech_bias_factor` / `speech_scaling_factor` は学習・推論の forward で掛けます（`docs/research/vae-compatibility.md`）。
+- speaker は float16 で、ECAPA の出力 `embedding` は L2 正規化済み（ノルム 1.0000 を確認）。CuteTTS-jp の speaker-v2 と同じ形です。
+- 確認: Mac の試運転の出力を CuteTTS-jp の `LatentCacheReader` / `SpeakerEmbeddingCacheReader` で読めました。
+- `manifest/*.jsonl` の列: `utterance_id, dataset_id, audio_ref, text_raw, speaker_id, duration, sample_rate, language`（ここまで CuteTTS-jp と同じ意味）、ソースが渡せば `game_id, text_normalized, quality_score`、加えて `reading, text_source, orig_duration, latent_frames, audio_sha256, asr_text, metrics, shard, source_shard`。
+  - `duration` は**保存した 24 kHz 波形（trim 後）の長さ**、`sample_rate` は**元の音声のサンプルレート**です（CuteTTS-jp と同じ意味）。trim を有効にすると `duration` は元の長さより短くなります。
+- `audio_sha256` は 24 kHz・16 bit PCM にした最終波形の sha256（完全重複の検出用）。
+
+### utterance_id
+
+決め方（`writer.utterance_id_of`）:
+
+1. ソースが `meta["utterance_id"]` を渡せばそれ。
+2. `writer.id_style: cutetts` かつ gol なら `gol:<game_id>:<ファイル名>`（CuteTTS-jp の `manifests-v2` と同じ形。拡張子つき）。
+3. `utt_id` が `"<source>:"` で始まればそのまま（`hojo_jp.data.sources` の gol は `gol:<game_id>:<speaker_hash>/<FilePath>`）。
+4. それ以外は `"<source>:<utt_id>"`。
+
+- 元の `utt_id` は manifest の `source_utt_id` に残します。
+- **注意**: `hojo_jp.data.sources.gol` の id は話者ディレクトリを含むので、CuteTTS-jp の id（ファイル名だけ）とは既定では一致しません。1 対 1 で結ぶときは `id_style: cutetts` を使います（`configs/data/gol_cutetts_compat.yaml`）。同じ game の中でファイル名が重複すると shard 内で例外になります（CuteTTS-jp も同じ前提）。moe の id の対応は未確認です。
+- 入力の shard 名は `meta["source_shard"]`、無ければ `meta["tar"]`、`meta["shard"]`。`kind: source` で読むと、アダプタの shard 名（gol は game）が入ります。
+- `audio_ref` は `meta["audio_ref"]`、無ければ gol の meta から `<tar>::<speaker_hash>/<FilePath>` を作ります。`is_generic_speaker`（「？？？」などの総称話者）も manifest に残します。
+
+### CuteTTS-jp と揃えられない点
+
+| 点 | 内容 |
+|---|---|
+| shard の切り方 | CuteTTS-jp は `.bin` を 1 GiB ごとに切りますが、こちらは処理単位（`shard_size` 件）ごとに 1 本です。読む側は `shard-*.idx` をすべて読むだけなので互換です。 |
+| trim と音量正規化 | CuteTTS-jp は元の波形全体をそのまま encode しています。既定の設定では trim と loudness を掛けるので、latent の長さと値が CuteTTS-jp の manifest の `duration` と合いません。1 対 1 で作り直すときは `configs/data/gol_cutetts_compat.yaml`（trim と loudness なし、1〜30 秒）を使います。 |
+| リサンプル | CuteTTS-jp は torchaudio の既定、こちらは kaiser_best 相当（`resample.quality: default` で同じにできる）。 |
+| テキスト | CuteTTS-jp の `reading` は pyopenjtalk の `read`。こちらは `hojo_jp.text`（Mecari）の読みで、readings モデルが無いときは pron 由来（「きょー」の形）になります。 |
+| speaker_id | CuteTTS-jp は gol の話者ハッシュだけ、こちらはソースの `speaker_key`（gol は `gol/<game_id>/<speaker_hash>`）をそのまま書きます。CuteTTS-jp の `voice_cluster_id` / `split_group_id` / `split` は持たず、後処理（第 5 節）で作り直します。匿名化はしていません（公開時の扱いは `docs/research/cutetts-jp-review.md` 7.3 節）。 |
+
+## 3. 中断と再開、並列
+
+- shard は `*.tmp` に書いてから名前を変え、最後に `shards/shard-XXXXX.done.json` を書きます。再実行すると完了マーカーのある shard は飛ばし、それ以外は最初から書き直します。
+- 入力の順番が決まっていることが前提です（ソースは決定的な順に列挙すること）。飛ばす shard の入力も読み進めるので、ソースは波形の読み込みを遅延させると速くなります。
+- `--num-workers N --worker-index i` で、`shard id % N == i` の shard だけを処理します（GPU ごとに 1 プロセスなど）。全員が終わったら `--summary-only` で集計し直します。
+- `limit_hours`（または `--limit-hours`）で、入力が指定時間に達した shard で止まります。
+
+## 4. データセットのバージョン
+
+`manifest.json` の `dataset_version` は、次の 3 つを並べた JSON の sha256 の先頭 16 桁です。
+
+1. 設定のハッシュ（`config_sha256`。`output_dir`・`limit_hours`・`batch_size`・`name`・`runtime` は除く）
+2. コードの commit（`git rev-parse HEAD`。`hojo_jp/`・`model/`・`configs/` に未 commit の変更があれば `code.dirty: true`）
+3. ソース shard の一覧（`meta["source_shard"]` の集合を並べ替えたもの）
+
+`manifest.json` には、設定そのもの、VAE と ECAPA の重みの sha256（`provenance.features`）、合計値も入ります。
+
+## 5. 後処理: 重複排除、話者クラスタ、split（`--postprocess`）
+
+全 shard が終わったあとに `python -m hojo_jp.data.pipeline --config ... --postprocess` を実行します（設定は `runtime.postprocess`）。
+
+1. 重複排除（`dedup.py`）
+   - 音声の完全一致（`audio_sha256`）。
+   - 近重複: 正規化テキストが一致し、長さの差が max(0.15 秒, 3%) 以内で、ECAPA のコサインが 0.95 以上（latent の平均・標準偏差を渡せば、そのコサインも 0.98 以上）。ECAPA は同じ話者の別の台詞でも 0.9 前後になるので、テキストの一致を必須にしています。
+   - 残す方は品質（既定 `quality.dnsmos_ovrl`）が高い方、無ければ id の辞書順。
+2. 話者クラスタ（`split.py`、CuteTTS-jp の `voice_clusters.py` を流用）
+   - speaker_key ごとの重心（外れ値 20% を除いた平均）から、完全連結の `voice_cluster_id`（参照と目的の組を作る単位）と単連結の `split_group_id`（split の単位）を作ります。閾値は CuteTTS-jp が実データで決めた 0.92。同じ声優が演じた別キャラクターは `split_group_id` で束ねられます。
+3. split
+   - `split_group_id` ごとにハッシュで決定的に割り当て、時間の比率（既定 98/1/1）を満たすように詰めます（話者のリーク防止）。
+   - 同じ正規化テキストが train と val/test にまたがる場合は、train 側を除きます（`text_leak_policy: drop_train`。テキストのリーク防止）。
+   - `check_leakage` で話者グループ・speaker_key・テキスト・音声ハッシュの漏れと、split 間で最も近い話者の組を報告します。
+
+規模の見積もり（担当の CPU 実測）: 1 万 speaker_key のクラスタが 0.16 秒、30 万発話で重複排除 1.6 秒・split 0.5 秒。単連結の成分が 2 万キーを超えると完全連結が行列を持てず例外になるので、閾値を上げて対処します。
+
+## 6. スループットと採用率の計測
+
+- 各 shard の完了マーカーに、入力時間、採用時間、段階ごとの所要秒（`source` は読み込み、`write` は書き出し）、段階ごとの落とした件数と時間が入ります。
+- 実行の最後（または `--summary-only`）に `stats/summary.json` と次のような表を出します。`s/h` は**入力音声 1 時間あたりの処理秒**です。
+
+```
+shards=2 inputs=6 accepted=4 (66.7% of utterances, 84.4% of hours)
+input 0.005 h -> accepted 0.004 h; wall 2.9 s = 621.9 s per input hour (RTF 0.1728)
+stage       reached rejected    pass       s/h  reasons
+resample          6        0  100.0%       4.1
+trim              6        1   83.3%      13.9  no_speech=1
+...
+```
+
+- Vast.ai で「10 時間分で前処理速度と採用率を測る」には `configs/data/vast_benchmark_10h.yaml` を使います（`limit_hours: 10`）。
+
+## 7. 既定の閾値（出発点。実データの分布で調整する）
+
+| 段階 | 設定 | 既定 | 根拠 |
+|---|---|---|---|
+| length | `min_sec` / `max_sec` | 1 / 20 秒 | 依頼の例。CuteTTS-jp は 1〜30 秒 |
+| text | `max_seconds_per_char` / `min_seconds_per_char` | 0.40 / 0.04 | 0.40 は CuteTTS-jp の実測（超えるとテキストが途中で切れた発話。学習で停止しなくなった）。0.04 は推定 |
+| quality | `min_dnsmos_ovrl` | コード 3.0、配布設定 2.5 | 3.0 は Emilia の選別値として記憶している値（出典未確認）。Mac の確認でスタジオ収録のつくよみちゃん（22.05 kHz）が 2.24〜3.15 で、3.0 では 24 本中 18 本が落ちた。音量（-23/-16 LUFS/無加工）による差は ±0.3 程度 |
+| quality | クリップ率 / 平坦部率 | 0.1% / 0.1% | 平坦部は振幅に依らずに検出（正規化後でも拾える） |
+| quality | `min_wada_snr_db` | 15 dB | 明らかに雑音の多いものだけを落とす控えめな値 |
+| quality | BGM・効果音・複数話者 | 第 7.1 節 | 簡易判定。限界あり |
+| asr | `max_cer`（読み）/ `max_raw_cer`（素） | 0.20 / 0.30 | CuteTTS-jp で人間の録音を kotoba-whisper にかけた床が読み CER 5.59%・素 CER 10.4% |
+
+- quality は全チェックを回し、理由は clipping → low_snr → low_dnsmos → bgm_suspected → sfx_suspected → multi_speaker_suspected の順で最初のものを `reason` に、全部を `detail.reasons` に残します。
+- ASR の読み CER は CuteTTS-jp の `evaluate_japanese_cer.py` と同じく NFKC・句読点と空白の除去・長音「ー」の除去・カタカナ→ひらがなをします。違いは、記号を Unicode の分類（P/S/Z/C）ですべて消すこと（CuteTTS-jp は固定の一覧）と、読みが Mecari の pron 由来になりうること。原文が ASR 由来の発話は `detail.comparison = "asr_vs_asr"` で区別します。
+- ASR は `asr.backend` の登録表（`register_backend`）で差し替えられます。一括の書き起こしが失敗したら 1 本ずつやり直します。
+
+### 7.1 簡易判定の限界（quality）
+
+- BGM: 谷のフレームの音量が発話から -35 dB 以内で、同じ周波数に山が立ち続ける割合が 0.85 以上。持続音（パッド・和音）向けで、旋律の動く BGM や声に隠れた BGM は見逃します。
+- 効果音: 孤立した短い過渡音が 3 回以上かつ 1 回/秒以上。発話と重なる効果音は苦手です。
+- 複数話者: 0.5 秒ごとの F0 中央値の二峰性（差 7 半音以上など）。声の高さが近い話者どうしは見逃し、叫び声への跳躍は誤検出しえます。ECAPA の窓ごとの埋め込みを `embed_fn` で渡す口があります（閾値の既定は無し）。
+- WADA-SNR は純音のような合成音では値が張り付きます。
+
+## 8. Mac での実測（M4 Max、CPU、参考値）
+
+試運転: `assets/demo.mp4` の断片 6 本（日本語ではなく英語と中国語）と、HF キャッシュにあったつくよみちゃんコーパス 24 文、計 30 本・166 秒を `configs/data/smoke_mac.yaml` 相当で全段階に通しました（ASR は whisper-base）。
+
+| 段階 | 入力 1 時間あたりの処理秒 | 備考 |
+|---|---:|---|
+| resample | 1〜4 | |
+| trim（Silero） | 約 10 | |
+| loudness | 約 1.3 | |
+| text（Mecari） | 約 14 | 初回は解析器の読み込みで数十秒 |
+| quality | 約 180〜250 | 9 割が DNSMOS（短い音声も 9 秒窓に繰り返すため） |
+| asr（whisper-base、CPU） | 約 130〜170 | GPU の kotoba-whisper は未測定 |
+| features（VAE＋ECAPA、CPU） | 約 600〜720 | 実時間係数は VAE 0.15、ECAPA 0.046 |
+| 全体 | 約 560（RTF 0.16） | 採用 13/30（ASR 不一致 9 は whisper-base の誤認識が主） |
+
+- 結果: 30 本中、無音 1・短すぎ 1・テキスト無し 4・DNSMOS 2・ASR 不一致 9 で、13 本を採用（時間で 54.8%）。latent は `[T,64]`、std 2.9〜3.3（`latent_stats.json` の 3.29 と同程度）、埋め込みのノルム 1.0000。
+- 一致の確認: VAE は上流の `_encode_wav_batch` と完全一致、ECAPA は `_encode_speaker_embeddings` と 1e-5 以内。VAE は因果畳み込みなので右パディングして束ねても一致し（最大差 3.8e-6）、長さ順にバッチ化しています。ECAPA は注意プーリングがありパディングで結果が変わるので、同じ長さどうしだけ束ねます。fp16 保存による丸め誤差は最大 0.0076（値の範囲は ±19 程度）。
+- GPU（Vast.ai）での値は `configs/data/vast_benchmark_10h.yaml` で測ります。
+
+## 9. 依存と重さ
+
+新しい依存は足していません（pyproject は変更なし）。
+
+| 用途 | 使うもの | 重さ |
+|---|---|---|
+| リサンプル、ラウドネスのフィルタ | torch / torchaudio（既存） | — |
+| VAD | Silero VAD v5.1.2 の ONNX を onnxruntime（既存）で実行 | 2.3 MB（初回に GitHub から取得、sha256 を照合） |
+| DNSMOS | `sig_bak_ovr.onnx`（P.835、DNS-Challenge commit 82f1b17）を onnxruntime で実行。公式 `dnsmos_local.py` の手順と係数を再現（リサンプルだけ librosa でなく torchaudio） | 1.2 MB（`dnsmos_auto_download: true` で取得、sha256 照合） |
+| ASR | transformers（既存）の Whisper。GPU は kotoba-whisper-v2.0（約 1.5 GB）、Mac の確認は whisper-base（281 MB） | — |
+| 読み | `hojo_jp.text`（別担当、Mecari）。無ければ簡易なかな正規化。pyopenjtalk があれば使える（任意） | — |
+| 設定 | pyyaml（huggingface-hub の依存なので常に入っている） | — |
+
+モデルの置き場所は `~/.cache/hojo_jp/models`（設定の `model_dir` で変更可）と HF のキャッシュです。

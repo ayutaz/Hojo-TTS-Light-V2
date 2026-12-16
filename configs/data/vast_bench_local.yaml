@@ -1,0 +1,53 @@
+# Vast.ai（高速回線）: gol の tar を丸ごと落としてから 10 時間分を前処理し、速度と採用率を測る。
+#   bash scripts/vast_jobs/p1_bench_local.sh
+# HTTP の範囲読み出し版（configs/data/vast_benchmark_10h.yaml）は tar 1 本の索引に約 2 分かかった（2026-12-16）。
+# 結果: <output_dir>/stats/summary.json（段階ごとの入力 1 時間あたりの処理秒と採用率）。
+name: bench-10h-local
+output_dir: /workspace/data/bench-10h-local
+limit_hours: 10
+source:
+  kind: source                        # hojo_jp.data.sources adapter (list_shards / iter_utterances)
+  target: hojo_jp.data.sources.gol:local_gol_source
+  kwargs: {tar_dir: /workspace/data/gol-tars, index_dir: /workspace/data/gol-index-local}
+  # shards: [<game_id>, ...]          # default: all games in list_shards() order
+  # limit_per_shard: 500
+shard_size: 2000
+batch_size: 64
+stages:
+  resample: {target_sample_rate: 24000, quality: kaiser_best}
+  trim: {method: silero, threshold: 0.5, margin_sec: 0.15}
+  loudness: {target_lufs: -23.0, max_peak_dbfs: -1.0}
+  length: {min_sec: 1.0, max_sec: 20.0}
+  text:
+    analyzer: auto          # hojo_jp.text (Mecari) when available, else simple kana normalization
+    max_seconds_per_char: 0.40
+    min_seconds_per_char: 0.04
+  quality:
+    dnsmos_auto_download: true
+    dnsmos_device: auto
+    # Clean studio speech (tsukuyomi-chan corpus, 22.05 kHz) scored OVRL 2.24-3.15 on the
+    # Mac check, so 3.0 would drop most of it. Start low and tune on the measured distribution.
+    min_dnsmos_ovrl: 2.5
+    min_wada_snr_db: 15.0
+  asr:
+    backend: transformers_whisper
+    model_id: kotoba-tech/kotoba-whisper-v2.0
+    device: auto
+    dtype: auto            # fp16 on CUDA
+    batch_size: 32
+    max_cer: 0.20
+    max_raw_cer: 0.30
+  features:
+    device: auto
+    # scripts/vast_jobs/p1_smoke_infer.sh downloads the public package here.
+    vae_dir: /workspace/ckpt/Hojo-TTS-Light-V2/cuda/audio_vae
+    speaker_dir: /workspace/ckpt/Hojo-TTS-Light-V2/cuda/speaker_encoder
+    batch_size: 32
+    max_batch_seconds: 600.0
+writer: {latent_dtype: float16, speaker_dtype: float16}
+runtime:
+  postprocess:
+    ratios: {train: 0.98, val: 0.01, test: 0.01}
+    voice_threshold: 0.92
+    split_threshold: 0.92
+    seed: 0

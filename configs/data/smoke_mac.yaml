@@ -1,0 +1,20 @@
+# Mac (CPU) smoke run on a few local clips. Cut clips first, e.g.
+#   ffmpeg -ss 5 -t 4 -i assets/demo.mp4 -vn -ac 1 -ar 44100 $SCRATCH/clips/spkA/c0.wav
+# then:
+#   python -m hojo_jp.data.pipeline --config configs/data/smoke_mac.yaml \
+#       --output-dir $SCRATCH/out
+# (edit source.root). ASR uses a small model on CPU only to check the wiring.
+name: mac-smoke
+output_dir: ./smoke_out
+source: {kind: audio_dir, root: ./smoke_clips, name: demo}
+shard_size: 4
+batch_size: 4
+stages:
+  resample: {target_sample_rate: 24000}
+  trim: {method: silero}
+  loudness: {target_lufs: -23.0}
+  length: {min_sec: 1.0, max_sec: 20.0}
+  text: {analyzer: auto}
+  quality: {dnsmos_auto_download: true, dnsmos_device: cpu, min_dnsmos_ovrl: 2.5}
+  asr: {model_id: openai/whisper-base, device: cpu, batch_size: 4}
+  features: {device: cpu, batch_size: 4}

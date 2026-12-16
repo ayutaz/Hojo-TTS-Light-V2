@@ -1,22 +1,30 @@
 # Vast.ai（高速回線）: gol の tar を丸ごと落としてから 10 時間分を前処理し、速度と採用率を測る。
-#   bash scripts/vast_jobs/p1_bench_local.sh
+#   bash scripts/vast_jobs/p1_bench_local.sh            # 既定: 1 台で 3 プロセス
+#   WORKERS=1 bash scripts/vast_jobs/p1_bench_local.sh  # 1 プロセス（2026-12-16 の測り方）
 # HTTP の範囲読み出し版（configs/data/vast_benchmark_10h.yaml）は tar 1 本の索引に約 2 分かかった（2026-12-16）。
-# 結果: <output_dir>/stats/summary.json（段階ごとの入力 1 時間あたりの処理秒と採用率）。
+# 結果: <output_dir>/stats/summary.json（段階ごとの入力 1 時間あたりの処理秒と採用率）と
+#       ジョブの出力の elapsed_seconds（複数プロセスの実時間）。
+#
+# 2026-12-16 の 1 プロセス実測（RTX 4090 + 32 CPU、旧設定）: 288 s/h。CPU 3100 %・GPU ほぼ 0 %。
+# 変更（docs/datasets/pipeline.md 第 10 節）:
+#   - スレッド数を cgroup の CPU 数 // ワーカー数に（runtime.num_threads: auto）
+#   - resample / trim（Silero を torch に移植）/ loudness / DNSMOS（torch に移植）を GPU でバッチ実行
+#   - VAE の max_batch_seconds 600 -> 60（600 は約 50 GB 要り OOM で 1 本ずつに落ちていた）
 name: bench-10h-local
 output_dir: /workspace/data/bench-10h-local
-limit_hours: 10
+limit_hours: 10                       # 複数ワーカーでは合計（各ワーカーは 10 / N 時間で止まる）
 source:
   kind: source                        # hojo_jp.data.sources adapter (list_shards / iter_utterances)
   target: hojo_jp.data.sources.gol:local_gol_source
   kwargs: {tar_dir: /workspace/data/gol-tars, index_dir: /workspace/data/gol-index-local}
   # shards: [<game_id>, ...]          # default: all games in list_shards() order
   # limit_per_shard: 500
-shard_size: 2000
-batch_size: 64
+shard_size: 500                       # 約 0.6 時間。ワーカー間で均等に分かれるよう小さめ
+batch_size: 128                       # 全段階に通す単位。GPU のバッチ（Silero・DNSMOS・VAE）を大きくする
 stages:
-  resample: {target_sample_rate: 24000, quality: kaiser_best}
-  trim: {method: silero, threshold: 0.5, margin_sec: 0.15}
-  loudness: {target_lufs: -23.0, max_peak_dbfs: -1.0}
+  resample: {target_sample_rate: 24000, quality: kaiser_best, device: auto}
+  trim: {method: silero, threshold: 0.5, margin_sec: 0.15, backend: auto, device: auto, batch_size: 128}
+  loudness: {target_lufs: -23.0, max_peak_dbfs: -1.0, device: auto}
   length: {min_sec: 1.0, max_sec: 20.0}
   text:
     analyzer: auto          # hojo_jp.text (Mecari) when available, else simple kana normalization
@@ -24,7 +32,9 @@ stages:
     min_seconds_per_char: 0.04
   quality:
     dnsmos_auto_download: true
-    dnsmos_device: auto
+    dnsmos_device: auto     # cuda があれば torch 版をGPUで（dnsmos_backend: auto）
+    dnsmos_backend: auto
+    dnsmos_batch_size: 16   # 9.01 秒窓の数 / forward
     # Clean studio speech (tsukuyomi-chan corpus, 22.05 kHz) scored OVRL 2.24-3.15 on the
     # Mac check, so 3.0 would drop most of it. Start low and tune on the measured distribution.
     min_dnsmos_ovrl: 2.5
@@ -34,7 +44,7 @@ stages:
     model_id: kotoba-tech/kotoba-whisper-v2.0
     device: auto
     dtype: auto            # fp16 on CUDA
-    batch_size: 32
+    batch_size: 16         # 3 プロセスで 1 GPU を分けるため 32 -> 16
     max_cer: 0.20
     max_raw_cer: 0.30
   features:
@@ -43,9 +53,14 @@ stages:
     vae_dir: /workspace/ckpt/Hojo-TTS-Light-V2/cuda/audio_vae
     speaker_dir: /workspace/ckpt/Hojo-TTS-Light-V2/cuda/speaker_encoder
     batch_size: 32
-    max_batch_seconds: 600.0
+    # VAE encoder: about 85 MB of activations per padded second (128 ch at 24 kHz).
+    # 60 s -> ~5 GB, so 3 processes fit on a 24 GB GPU. OOM halves the batch automatically.
+    max_batch_seconds: 60.0
 writer: {latent_dtype: float16, speaker_dtype: float16}
 runtime:
+  num_threads: auto            # CPUs of the cgroup quota // --num-workers
+  cuda_memory_fraction: null   # the job script passes --cuda-memory-fraction per worker count
+  progress_every: 200          # log seconds per stage every 200 inputs
   postprocess:
     ratios: {train: 0.98, val: 0.01, test: 0.01}
     voice_threshold: 0.92

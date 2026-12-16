@@ -312,3 +312,160 @@ def test_real_raw_utterance_is_accepted_when_sources_package_exists() -> None:
     item = Item.from_raw(raw)
     assert item.meta["is_generic_speaker"] is True
     assert item.duration == 1.0
+
+
+# --- progress logging, per-stage detail timings, runtime settings ------------------
+
+
+class TimedFeatures(FakeFeatures):
+    """Fake stage with cumulative sub-timings, like the real stages' ``timings``."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.timings: dict[str, float] = {"vae": 0.0, "audio_seconds": 0.0}
+
+    def process(self, items: Sequence[Item]) -> None:
+        super().process(items)
+        self.timings["vae"] += 0.25 * len(items)
+        self.timings["audio_seconds"] += sum(it.duration for it in items)
+
+
+def _capture_logs() -> tuple[list[str], int]:
+    from loguru import logger
+
+    lines: list[str] = []
+    sink_id = logger.add(lambda m: lines.append(str(m)), level="INFO", format="{message}")
+    return lines, sink_id
+
+
+def test_progress_is_logged_every_n_items(tmp_path: Path) -> None:
+    from loguru import logger
+
+    cfg, raw = make_cfg(
+        tmp_path,
+        shard_size=7,
+        batch_size=2,
+        runtime={"progress_every": 2},
+    )
+    lines, sink = _capture_logs()
+    try:
+        run_once(cfg, raw, TimedFeatures())
+    finally:
+        logger.remove(sink)
+    progress = [line for line in lines if line.startswith("progress")]
+    # 7 items in batches of 2: progress after 2, 4, 6 items (the shard line covers 7).
+    assert len(progress) == 3, progress
+    assert "2/7" in progress[0] and "6/7" in progress[-1]
+    for stage in ("resample", "trim", "loudness", "length", "features"):
+        assert stage in progress[-1]
+    assert "s/h" in progress[-1]
+    assert "features.vae" in progress[-1]  # sub-timings of stages are shown too
+    shard_lines = [line for line in lines if line.startswith("shard 0:")]
+    assert shard_lines and "features.vae" in shard_lines[0]
+
+
+def test_progress_can_be_disabled(tmp_path: Path) -> None:
+    from loguru import logger
+
+    cfg, raw = make_cfg(tmp_path, runtime={"progress_every": 0})
+    lines, sink = _capture_logs()
+    try:
+        run_once(cfg, raw, TimedFeatures())
+    finally:
+        logger.remove(sink)
+    assert not [line for line in lines if line.startswith("progress")]
+
+
+def test_stage_detail_seconds_are_per_shard_and_summed(tmp_path: Path) -> None:
+    cfg, raw = make_cfg(tmp_path)  # 7 inputs, 3 per shard
+    summary = run_once(cfg, raw, TimedFeatures())
+    stats = [
+        json.loads(p.read_text()) for p in sorted((tmp_path / "out" / "shards").glob("*.done.json"))
+    ]
+    # cumulative stage timings are turned into per-shard deltas
+    assert [s["stage_detail_seconds"]["features.vae"] for s in stats] == [0.75, 0.75, 0.25]
+    assert summary["stage_detail_seconds"]["features.vae"] == pytest.approx(1.75)
+    assert "features.audio_seconds" not in summary["stage_detail_seconds"]  # not a time
+    assert "features.vae" in format_summary(summary)
+
+
+def test_runtime_settings_are_applied(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import torch
+
+    from hojo_jp.data.pipeline import runtime
+
+    calls: dict[str, Any] = {}
+    monkeypatch.setattr(
+        runtime, "configure_threads", lambda n, num_workers=1: calls.update(t=(n, num_workers)) or 1
+    )
+    monkeypatch.setattr(
+        runtime, "configure_cuda_memory", lambda f: calls.update(m=f) or {"memory_fraction": f}
+    )
+    cfg_path = tmp_path / "c.yaml"
+    cfg_path.write_text(
+        f"""
+output_dir: {tmp_path / "o"}
+source: {{kind: synthetic, count: 2, seconds: 1.5}}
+stages: {{resample: {{}}, length: {{min_sec: 0.5}}}}
+runtime: {{num_threads: 6, cuda_memory_fraction: 0.45}}
+""",
+        encoding="utf-8",
+    )
+    before = torch.get_num_threads()
+    try:
+        assert main(["--config", str(cfg_path), "--num-workers", "1"]) == 0
+        assert calls == {"t": (6, 1), "m": 0.45}
+        assert (
+            main(
+                [
+                    "--config",
+                    str(cfg_path),
+                    "--output-dir",
+                    str(tmp_path / "o2"),
+                    "--num-threads",
+                    "3",
+                    "--cuda-memory-fraction",
+                    "0.3",
+                    "--num-workers",
+                    "2",
+                ]
+            )
+            == 0
+        )
+        assert calls == {"t": (3, 2), "m": 0.3}
+    finally:
+        torch.set_num_threads(before)
+
+
+def test_limit_hours_is_split_between_workers(tmp_path: Path) -> None:
+    # inputs are 2.1 s, shards of 3 -> 6.3 s per shard; 12 s total = 2 shards in one process
+    cfg, raw = make_cfg(tmp_path, limit_hours=12.0 / 3600)
+    assert run_once(cfg, raw, FakeFeatures())["shards"] == 2
+    cfg2, raw2 = make_cfg(tmp_path / "w", limit_hours=12.0 / 3600)
+    for idx in (0, 1):
+        run(
+            cfg2,
+            source=iter_source(cfg2.source),
+            stages=build_stages(cfg2, overrides={"features": FakeFeatures()}),
+            raw_config=raw2,
+            config_sha256=config_sha256(raw2),
+            code={"commit": "test"},
+            num_workers=2,
+            worker_index=idx,
+        )
+    done = sorted((tmp_path / "w" / "out" / "shards").glob("*.done.json"))
+    assert [p.name for p in done] == ["shard-00000.done.json", "shard-00001.done.json"]
+
+
+def test_config_rejects_unknown_runtime_keys(tmp_path: Path) -> None:
+    make_cfg(
+        tmp_path,
+        runtime={
+            "num_threads": "auto",
+            "cuda_memory_fraction": 0.3,
+            "progress_every": 100,
+            "postprocess": {},
+        },
+    )
+    with pytest.raises(ValueError, match="runtime"):
+        make_cfg(tmp_path, runtime={"num_thread": 4})

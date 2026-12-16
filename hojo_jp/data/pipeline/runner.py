@@ -79,8 +79,82 @@ def _chunks(it: Iterable[Any], size: int) -> Iterator[list[Any]]:
         yield chunk
 
 
+#: Keys of ``stage.timings`` that are amounts, not seconds (left out of time reports).
+_NON_TIME_KEYS = frozenset({"audio_seconds"})
+
+
+def _stage_detail(stages: Sequence[Stage]) -> dict[str, float]:
+    """Cumulative sub-timings ``"<stage>.<key>"`` of the stages that keep ``timings``."""
+    out: dict[str, float] = {}
+    for stage in stages:
+        timings = getattr(stage, "timings", None)
+        if not isinstance(timings, Mapping):
+            continue
+        for key, value in timings.items():
+            if key in _NON_TIME_KEYS or key == stage.name or not isinstance(value, (int, float)):
+                continue
+            out[f"{stage.name}.{key}"] = float(value)
+    return out
+
+
+def _detail_delta(after: Mapping[str, float], before: Mapping[str, float]) -> dict[str, float]:
+    return {k: v - before.get(k, 0.0) for k, v in after.items() if v - before.get(k, 0.0) > 0.0}
+
+
+def _fmt_seconds(timings: Mapping[str, float], hours: float) -> str:
+    parts = []
+    for name, sec in timings.items():
+        rate = f" ({sec / hours:.0f} s/h)" if hours > 0 else ""
+        parts.append(f"{name} {sec:.1f}s{rate}")
+    return ", ".join(parts)
+
+
+class _Progress:
+    """Logs throughput and per-stage seconds every ``every`` items of a shard."""
+
+    def __init__(
+        self,
+        every: int,
+        shard_id: int,
+        items: Sequence[Item],
+        stages: Sequence[Stage],
+        t0: float,
+    ) -> None:
+        self.every = max(0, int(every))
+        self.shard_id = shard_id
+        self.n = len(items)
+        self.stages = stages
+        self.t0 = t0
+        self.detail0 = _stage_detail(stages)
+        self.logged = 0
+
+    def update(self, done: int, items: Sequence[Item], timings: Mapping[str, float]) -> None:
+        if self.every <= 0 or done >= self.n or done // self.every <= self.logged // self.every:
+            return
+        self.logged = done
+        hours = sum(it.orig_duration for it in items[:done]) / 3600.0
+        wall = time.perf_counter() - self.t0
+        rate = f"{wall / hours:.0f} s/h" if hours > 0 else "- s/h"
+        detail = _detail_delta(_stage_detail(self.stages), self.detail0)
+        logger.info(
+            "progress shard {}: {}/{} items, {:.3f} h in {:.1f} s ({}); stages: {}; detail: {}",
+            self.shard_id,
+            done,
+            self.n,
+            hours,
+            wall,
+            rate,
+            _fmt_seconds(timings, hours),
+            _fmt_seconds(detail, hours),
+        )
+
+
 def _process_items(
-    items: Sequence[Item], stages: Sequence[Stage], batch_size: int, timings: dict[str, float]
+    items: Sequence[Item],
+    stages: Sequence[Stage],
+    batch_size: int,
+    timings: dict[str, float],
+    progress: _Progress | None = None,
 ) -> None:
     for start in range(0, len(items), batch_size):
         batch = items[start : start + batch_size]
@@ -93,6 +167,8 @@ def _process_items(
             timings[stage.name] = timings.get(stage.name, 0.0) + time.perf_counter() - t0
         for it in batch:
             it.release_audio()
+        if progress is not None:
+            progress.update(min(start + batch_size, len(items)), items, timings)
 
 
 def summarize(
@@ -105,11 +181,14 @@ def summarize(
     acc_sec = sum(float(s["accepted_sec"]) for s in shard_stats)
     wall = sum(float(s["wall_sec"]) for s in shard_stats)
     stage_sec: dict[str, float] = {}
+    detail_sec: dict[str, float] = {}
     rejected: dict[str, dict[str, int]] = {}
     rejected_sec: dict[str, float] = {}
     for s in shard_stats:
         for k, v in s.get("stage_seconds", {}).items():
             stage_sec[k] = stage_sec.get(k, 0.0) + float(v)
+        for k, v in s.get("stage_detail_seconds", {}).items():
+            detail_sec[k] = detail_sec.get(k, 0.0) + float(v)
         for stage, reasons in s.get("rejected", {}).items():
             bucket = rejected.setdefault(stage, {})
             for reason, n in reasons.items():
@@ -149,6 +228,7 @@ def summarize(
         "source_sec": stage_sec.get("source", 0.0),
         "write_sec": stage_sec.get("write", 0.0),
         "stages": per_stage,
+        "stage_detail_seconds": detail_sec,
     }
 
 
@@ -163,14 +243,20 @@ def run(
     num_workers: int = 1,
     worker_index: int = 0,
     on_shard: Callable[[dict[str, Any]], None] | None = None,
+    progress_every: int | None = None,
 ) -> dict[str, Any]:
     """Process ``source`` in shards of ``cfg.shard_size`` inputs.
 
     Shards with a done marker are skipped (resume). With ``num_workers > 1`` this process
     only handles shards whose id satisfies ``id % num_workers == worker_index``; every
     worker iterates the same deterministic source. ``limit_hours`` stops after the shard
-    in which the processed input reaches that many hours.
+    in which the processed input reaches that many hours; with several workers it is the
+    total, so each worker stops at ``limit_hours / num_workers`` of its own shards. Every ``progress_every`` inputs
+    (default ``runtime.progress_every`` or 500; 0 = off) a progress line with the seconds
+    per stage and per stage phase (``stage.timings``) is logged.
     """
+    if progress_every is None:
+        progress_every = int(cfg.runtime.get("progress_every", 500) or 0)
     provenance: dict[str, Any] = {}
     for stage in stages:
         prov = getattr(stage, "provenance", None)
@@ -220,28 +306,39 @@ def run(
                     getattr(raw, "utt_id", "?"),
                     exc,
                 )
-        _process_items(items, stages, cfg.batch_size, timings)
+        progress = _Progress(progress_every, shard_id, items, stages, t0 - src_sec)
+        _process_items(items, stages, cfg.batch_size, timings, progress)
+        detail = _detail_delta(_stage_detail(stages), progress.detail0)
         wall = time.perf_counter() - t0 + src_sec
         stats = writer.write_shard(
             shard_id,
             items,
             timings=timings,
             wall_sec=wall,
-            extra_stats={"invalid_inputs": len(raws) - len(items)},
+            extra_stats={
+                "invalid_inputs": len(raws) - len(items),
+                "stage_detail_seconds": detail,
+            },
         )
         processed_sec += stats["input_sec"]
+        hours = stats["input_sec"] / 3600
         logger.info(
-            "shard {}: {}/{} accepted, {:.2f} h in {:.1f} s",
+            "shard {}: {}/{} accepted, {:.2f} h in {:.1f} s ({}); stages: {}; detail: {}",
             shard_id,
             stats["n_accepted"],
             stats["n_input"],
-            stats["input_sec"] / 3600,
+            hours,
             stats["wall_sec"],
+            f"{stats['wall_sec'] / hours:.0f} s/h" if hours > 0 else "- s/h",
+            _fmt_seconds(stats["stage_seconds"], hours),
+            _fmt_seconds(detail, hours),
         )
         if on_shard is not None:
             on_shard(stats)
         shard_id += 1
-        if cfg.limit_hours is not None and processed_sec >= cfg.limit_hours * 3600:
+        if cfg.limit_hours is not None and processed_sec >= cfg.limit_hours * 3600 / max(
+            1, num_workers
+        ):
             logger.info("limit_hours={} reached", cfg.limit_hours)
             break
     for stage in stages:

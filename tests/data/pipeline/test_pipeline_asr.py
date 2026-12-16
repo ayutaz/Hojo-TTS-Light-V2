@@ -349,3 +349,65 @@ def test_transformers_whisper_backend_runs() -> None:
     ]
     out = backend.transcribe(batch)
     assert len(out) == 3 and all(isinstance(t, str) for t in out)
+
+
+class _FakeFeatures:
+    def __init__(self, n: int) -> None:
+        self.input_features = self
+        self.n = n
+
+    def to(self, *args: object, **kwargs: object) -> _FakeFeatures:
+        return self
+
+
+class _FakeProcessor:
+    def __init__(self, accepts_device: bool = True) -> None:
+        self.accepts_device = accepts_device
+        self.calls: list[dict[str, object]] = []
+
+    def __call__(self, chunk: list[np.ndarray], **kwargs: object) -> _FakeFeatures:
+        if "device" in kwargs and not self.accepts_device:
+            raise TypeError("unexpected keyword argument 'device'")
+        self.calls.append(dict(kwargs))
+        return _FakeFeatures(len(chunk))
+
+    def batch_decode(self, ids: list[str], skip_special_tokens: bool = True) -> list[str]:
+        return list(ids)
+
+
+class _FakeModel:
+    def generate(self, inputs: _FakeFeatures, **kwargs: object) -> list[str]:
+        return [f"t{i}" for i in range(inputs.n)]
+
+
+def _bare_backend(device: str, processor: _FakeProcessor) -> TransformersWhisperBackend:
+    import torch
+
+    b = object.__new__(TransformersWhisperBackend)
+    b.device = device
+    b.dtype = torch.float32
+    b.batch_size = 2
+    b.generate_kwargs = {}
+    b.processor = processor
+    b.model = _FakeModel()
+    b._torch = torch
+    b._feature_device = None
+    return b
+
+
+@pytest.mark.parametrize(
+    ("device", "expected"), [("cuda", "cuda"), ("cuda:1", "cuda:1"), ("cpu", None)]
+)
+def test_whisper_features_are_computed_on_the_gpu(device: str, expected: str | None) -> None:
+    proc = _FakeProcessor()
+    b = _bare_backend(device, proc)
+    out = b.transcribe([np.zeros(1600, np.float32)] * 3)
+    assert out == ["t0", "t1", "t0"]
+    assert [c.get("device") for c in proc.calls] == [expected, expected]
+
+
+def test_whisper_features_fall_back_when_processor_has_no_device_arg() -> None:
+    proc = _FakeProcessor(accepts_device=False)
+    b = _bare_backend("cuda", proc)
+    assert b.transcribe([np.zeros(1600, np.float32)] * 3) == ["t0", "t1", "t0"]
+    assert all("device" not in c for c in proc.calls)

@@ -8,6 +8,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+import torch
 
 from hojo_jp.data.pipeline.audio import (
     LengthConfig,
@@ -19,7 +20,9 @@ from hojo_jp.data.pipeline.audio import (
     TrimConfig,
     TrimStage,
     integrated_loudness,
+    integrated_loudness_batch,
     resample,
+    resample_batch,
 )
 from hojo_jp.data.pipeline.types import Item
 
@@ -104,6 +107,88 @@ def test_config_rejects_unknown_keys() -> None:
         LoudnessConfig.from_mapping({"lufs": -23})
 
 
+# --- batched resampling -----------------------------------------------------
+
+MIXED_LENGTHS = (0, 1, 7, 1000, 48000 + 17, 3 * 48000 + 5, 30001)
+
+
+def mixed_signals(sr: int, seed: int = 0) -> list[np.ndarray]:
+    rng = np.random.default_rng(seed)
+    out = []
+    for n in MIXED_LENGTHS:
+        n = int(n * sr / 48000)
+        x = 0.3 * np.sin(2 * np.pi * 440.0 * np.arange(n) / sr) + 0.1 * rng.standard_normal(n)
+        out.append(x.astype(np.float32))
+    return out
+
+
+# measured max |diff| vs resample(): 6.0e-7 (matmul vs conv1d summation order)
+RESAMPLE_ATOL = 1e-5
+
+
+@pytest.mark.parametrize(
+    ("orig", "target"),
+    [(48000, 24000), (44100, 24000), (16000, 24000), (22050, 24000), (48000, 16000)],
+)
+@pytest.mark.parametrize("quality", ["kaiser_best", "default"])
+@pytest.mark.parametrize("max_batch_samples", [None, 60000])
+def test_resample_batch_matches_resample(
+    orig: int, target: int, quality: str, max_batch_samples: int | None
+) -> None:
+    xs = mixed_signals(orig)
+    kwargs = {} if max_batch_samples is None else {"max_batch_samples": max_batch_samples}
+    got = resample_batch(xs, orig, target, quality=quality, device="cpu", **kwargs)
+    assert len(got) == len(xs)
+    for x, y in zip(xs, got, strict=True):
+        ref = resample(x, orig, target, quality=quality) if x.size else x
+        assert isinstance(y, np.ndarray) and y.dtype == np.float32
+        assert y.shape == ref.shape
+        if y.size:
+            assert float(np.max(np.abs(y - ref))) < RESAMPLE_ATOL
+
+
+def test_resample_batch_identity_and_tensor_output() -> None:
+    xs = mixed_signals(24000)
+    same = resample_batch(xs, 24000, 24000, device="cpu")
+    assert all(a is b for a, b in zip(xs, same, strict=True))
+    tensors = resample_batch(xs, 48000, 24000, device="cpu", as_tensor=True)
+    arrays = resample_batch(xs, 48000, 24000, device="cpu")
+    for t, a in zip(tensors, arrays, strict=True):
+        assert isinstance(t, torch.Tensor) and t.dtype == torch.float32
+        np.testing.assert_array_equal(t.numpy(), a)
+    assert resample_batch([], 48000, 24000) == []
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
+@pytest.mark.gpu
+def test_resample_batch_cuda_matches_cpu() -> None:
+    xs = mixed_signals(48000)
+    cpu = resample_batch(xs, 48000, 24000, device="cpu")
+    gpu = resample_batch(xs, 48000, 24000, device="cuda")
+    for a, b in zip(cpu, gpu, strict=True):
+        assert isinstance(b, np.ndarray)
+        if a.size:
+            assert float(np.max(np.abs(a - b))) < RESAMPLE_ATOL
+
+
+def test_resample_stage_groups_sample_rates() -> None:
+    srcs = [(48000, 1.3), (44100, 0.7), (24000, 1.0), (48000, 2.2), (16000, 0.5)]
+    items = [make_item(sine(300.0 + i, sr, sec), sr, f"u{i}") for i, (sr, sec) in enumerate(srcs)]
+    expected = [resample(it.audio, it.sample_rate, 24000) for it in items]
+    cfg = ResampleConfig.from_mapping({"device": "cpu", "max_batch_samples": 70000})
+    ResampleStage(cfg).process(items)
+    for it, ref in zip(items, expected, strict=True):
+        assert it.sample_rate == 24000 and not it.rejected
+        assert it.audio.dtype == np.float32 and it.audio.shape == ref.shape
+        assert float(np.max(np.abs(it.audio - ref))) < RESAMPLE_ATOL
+        assert it.metrics["resample.source_sample_rate"] == it.orig_sample_rate
+
+
+def test_resample_config_rejects_unknown_device() -> None:
+    with pytest.raises(ValueError):
+        ResampleStage(ResampleConfig.from_mapping({"device": "tpu"}))
+
+
 # --- loudness ---------------------------------------------------------------
 
 
@@ -151,6 +236,91 @@ def test_loudness_stage_records_peak_before_norm() -> None:
     item = make_item(sine(997.0, 24000, 2.0, amp=0.25), 24000)
     LoudnessStage(LoudnessConfig.from_mapping({})).process([item])
     assert abs(item.metrics["loudness.peak_before_norm"] - 0.25) < 1e-3
+
+
+def loudness_cases(sr: int) -> list[np.ndarray]:
+    rng = np.random.default_rng(5)
+    cases = [
+        sine(997.0, sr, 3.0, amp=0.1),
+        (0.05 * rng.standard_normal(int(1.2 * sr))).astype(np.float32),
+        sine(200.0, sr, 0.3),  # shorter than one 400 ms block -> -inf
+        np.zeros(sr, dtype=np.float32),  # silence -> -inf
+        np.zeros(0, dtype=np.float32),
+        sine(60.0, sr, 0.4, amp=0.5),  # exactly one block, mostly below the 38 Hz high pass
+        # loud speech-like part followed by a long quiet tail: the relative gate matters
+        np.concatenate(
+            [
+                (0.3 * rng.standard_normal(2 * sr)).astype(np.float32),
+                (0.003 * rng.standard_normal(6 * sr)).astype(np.float32),
+            ]
+        ),
+        (0.2 * rng.standard_normal(11 * sr)).astype(np.float32),
+    ]
+    # A tone whose loudest 400 ms block sits just above / just below the -70 LUFS absolute
+    # gate (+-1e-5 in amplitude = +-8.7e-5 dB): find the gain where the reference flips.
+    base = np.sin(2 * np.pi * 997.0 * np.arange(2 * sr) / sr) * 10 ** (-67 / 20)
+    lo, hi = 0.5, 2.0  # finite at hi, -inf at lo
+
+    def finite(g: float) -> bool:
+        return integrated_loudness((base * g).astype(np.float32), sr) > float("-inf")
+
+    assert finite(hi) and not finite(lo)
+    for _ in range(50):
+        mid = (lo + hi) / 2
+        lo, hi = (lo, mid) if finite(mid) else (mid, hi)
+    cases.append((base * hi * (1 + 1e-5)).astype(np.float32))
+    cases.append((base * lo * (1 - 1e-5)).astype(np.float32))
+    return cases
+
+
+@pytest.mark.parametrize("sr", [16000, 24000, 44100, 48000])
+@pytest.mark.parametrize("method", ["lfilter", "fft"])
+def test_integrated_loudness_batch_matches_reference(sr: int, method: str) -> None:
+    cases = loudness_cases(sr)
+    got = integrated_loudness_batch(cases, sr, device="cpu", method=method)
+    ref = [integrated_loudness(x, sr) for x in cases]
+    assert ref[-2] > -70.1 and ref[-1] == float("-inf")  # the gate cases bracket -70
+    assert got[2] == got[3] == got[4] == float("-inf")
+    for g, r in zip(got, ref, strict=True):
+        if r == float("-inf"):
+            assert g == r
+        else:
+            # measured max |diff|: lfilter 5e-15 dB, fft 9e-12 dB (0.5 s impulse response)
+            assert abs(g - r) < 1e-6
+
+
+def test_integrated_loudness_batch_bounds_memory() -> None:
+    cases = loudness_cases(24000)
+    a = integrated_loudness_batch(cases, 24000, method="fft", max_batch_samples=50000)
+    b = integrated_loudness_batch(cases, 24000, method="fft")
+    assert a == pytest.approx(b, abs=1e-9)
+    assert integrated_loudness_batch([], 24000) == []
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
+@pytest.mark.gpu
+def test_integrated_loudness_batch_cuda_matches_reference() -> None:
+    cases = loudness_cases(24000)
+    got = integrated_loudness_batch(cases, 24000, device="cuda")
+    for g, x in zip(got, cases, strict=True):
+        r = integrated_loudness(x, 24000)
+        assert g == r if r == float("-inf") else abs(g - r) < 1e-6
+
+
+def test_loudness_stage_batches_mixed_sample_rates() -> None:
+    srcs = [(24000, 0.02), (16000, 0.2), (24000, 0.0), (48000, 0.05), (24000, 0.3)]
+    items = [make_item(sine(997.0, sr, 2.0, amp=a), sr, f"u{i}") for i, (sr, a) in enumerate(srcs)]
+    expected = [integrated_loudness(it.audio, it.sample_rate) for it in items]
+    LoudnessStage(LoudnessConfig.from_mapping({"device": "cpu"})).process(items)
+    for it, lufs in zip(items, expected, strict=True):
+        if lufs == float("-inf"):
+            rej = it.rejection
+            assert rej is not None and rej.reason == "silent"
+            assert it.metrics["loudness.input_lufs"] is None
+        else:
+            assert not it.rejected
+            assert it.metrics["loudness.input_lufs"] == pytest.approx(lufs, abs=1e-9)
+            assert abs(integrated_loudness(it.audio, it.sample_rate) - (-23.0)) < 0.1
 
 
 # --- trimming ---------------------------------------------------------------
@@ -211,7 +381,71 @@ def test_silero_trim_with_injected_session_batches_items() -> None:
     assert fake.calls <= longest_chunks + 1
 
 
+class EnergyFakeTorchVad:
+    """Stands in for SileroVadTorch: probability = chunk RMS > 0.01, one call per batch."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def speech_probs(self, audios_16k: Any) -> list[np.ndarray]:
+        self.calls += 1
+        out = []
+        for a in audios_16k:
+            assert isinstance(a, torch.Tensor)  # resampled on the model's device
+            x = a.cpu().numpy()
+            n = int(np.ceil(len(x) / 512))
+            pad = np.zeros(n * 512, dtype=np.float32)
+            pad[: len(x)] = x
+            rms = np.sqrt(np.mean(pad.reshape(n, 512) ** 2, axis=1))
+            out.append((rms > 0.01).astype(np.float32))
+        return out
+
+
+def test_trim_config_validates_backend() -> None:
+    assert TrimConfig.from_mapping({}).backend == "auto"
+    with pytest.raises(ValueError):
+        TrimConfig.from_mapping({"backend": "tensorrt"})
+
+
+def test_silero_trim_torch_backend_with_injected_model() -> None:
+    fake = EnergyFakeTorchVad()
+    items = [make_item(padded_tone(), 24000, utt_id=f"u{i}") for i in range(3)]
+    items.append(make_item(np.zeros(24000, dtype=np.float32), 24000, utt_id="silent"))
+    items.append(make_item(padded_tone(48000), 48000, utt_id="u48"))
+    cfg = TrimConfig.from_mapping({"method": "silero", "margin_sec": 0.1, "backend": "torch"})
+    TrimStage(cfg, vad_model=fake).process(items)
+    for it in [*items[:3], items[4]]:
+        assert not it.rejected
+        assert 2.05 <= it.duration <= 2.4
+    assert items[3].rejection is not None
+    assert fake.calls == 1  # the whole batch in one call
+
+
 SILERO = Path.home() / ".cache" / "hojo_jp" / "models" / "silero_vad.onnx"
+
+
+@pytest.mark.skipif(not SILERO.is_file(), reason="silero_vad.onnx is not cached")
+def test_real_silero_torch_and_onnxruntime_agree() -> None:
+    def items() -> list[Item]:
+        rng = np.random.default_rng(2)
+        out = []
+        for i, sr in enumerate((24000, 48000, 16000, 24000)):
+            t = np.arange(int(sr * 3.0)) / sr
+            voiced = np.sin(2 * np.pi * 140 * t) + 0.5 * np.sin(2 * np.pi * 280 * t)
+            voiced *= (np.sin(2 * np.pi * 2.0 * t) > -0.2) * (t > 0.8 + 0.1 * i) * (t < 2.5)
+            x = 0.2 * voiced + 0.002 * rng.standard_normal(t.size)
+            out.append(make_item(x.astype(np.float32), sr, f"u{i}"))
+        return out
+
+    a, b = items(), items()
+    base = {"method": "silero", "model_path": str(SILERO), "device": "cpu"}
+    TrimStage(TrimConfig.from_mapping({**base, "backend": "onnxruntime"})).process(a)
+    TrimStage(TrimConfig.from_mapping({**base, "backend": "torch"})).process(b)
+    for x, y in zip(a, b, strict=True):
+        assert x.rejected == y.rejected
+        assert x.metrics == y.metrics
+        np.testing.assert_array_equal(x.audio, y.audio)
+    assert sum(not x.rejected for x in a) >= 3
 
 
 @pytest.mark.skipif(not SILERO.is_file(), reason="silero_vad.onnx is not cached")

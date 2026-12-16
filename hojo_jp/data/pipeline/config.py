@@ -32,6 +32,11 @@ STAGE_ORDER: tuple[str, ...] = (
 #: Top-level keys that do not change the produced data (excluded from the config hash).
 _RUNTIME_KEYS = frozenset({"name", "output_dir", "limit_hours", "batch_size", "runtime"})
 
+#: Keys of the ``runtime`` section (process settings; not part of the config hash).
+_RUNTIME_SECTION_KEYS = frozenset(
+    {"num_threads", "cuda_memory_fraction", "progress_every", "postprocess"}
+)
+
 _TOP_KEYS = frozenset(
     {
         "name",
@@ -89,6 +94,11 @@ class PipelineConfig:
             writer=dict(data.get("writer") or {}),
             runtime=dict(data.get("runtime") or {}),
         )
+        bad_runtime = sorted(set(cfg.runtime) - _RUNTIME_SECTION_KEYS)
+        if bad_runtime:
+            raise ValueError(
+                f"unknown runtime keys {bad_runtime}; known: {sorted(_RUNTIME_SECTION_KEYS)}"
+            )
         bad_writer = sorted(set(cfg.writer) - {"latent_dtype", "speaker_dtype", "id_style"})
         if bad_writer:
             raise ValueError(f"unknown writer keys {bad_writer}")

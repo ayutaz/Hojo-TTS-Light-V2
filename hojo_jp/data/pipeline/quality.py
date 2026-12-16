@@ -49,9 +49,12 @@ import numpy as np
 import torch
 import torchaudio.functional as taf
 
+from hojo_jp.data.pipeline.dnsmos_torch import DnsmosTorch
+from hojo_jp.data.pipeline.runtime import cpu_threads, resolve_device
 from hojo_jp.data.pipeline.types import Item
 
 __all__ = [
+    "DNSMOS_BACKENDS",
     "DNSMOS_INPUT_LENGTH",
     "DNSMOS_SAMPLE_RATE",
     "DNSMOS_SHA256",
@@ -69,6 +72,7 @@ __all__ = [
     "ensure_dnsmos_model",
     "estimate_f0",
     "f0_bimodality",
+    "select_dnsmos_backend",
     "select_ort_providers",
     "simple_snr_db",
     "wada_snr_db",
@@ -99,8 +103,9 @@ _EPS = 1e-12
 # rounding), so those segments fail the length test and are skipped by the official code;
 # clips up to ~33 s are scored on the windows starting at 0..6 s only. ``num_segments``
 # reports how many windows were actually scored.
-# Differences: we run all segments of a clip in one batch (the model has a dynamic batch
-# axis), and resample with torchaudio instead of librosa.resample.
+# Differences: windows of many clips are scored together in batches of ``batch_size`` (the
+# model has a dynamic batch axis), the model may run as a torch port on the GPU
+# (``dnsmos_torch``, same weights), and we resample with torchaudio instead of librosa.
 DNSMOS_SAMPLE_RATE = 16_000
 DNSMOS_INPUT_LENGTH = 9.01
 DNSMOS_URL = (
@@ -206,18 +211,83 @@ def _resample(x: np.ndarray, sr: int, target: int) -> np.ndarray:
     return taf.resample(t, orig_freq=int(sr), new_freq=int(target)).numpy()
 
 
-class DnsmosP835:
-    """DNSMOS P.835 (SIG/BAK/OVRL) on raw 16 kHz waveforms, as in ``dnsmos_local.py``."""
+DNSMOS_BACKENDS = ("auto", "onnxruntime", "torch")
 
-    def __init__(self, session: OnnxSessionLike) -> None:
+
+def select_dnsmos_backend(backend: str = "auto", device: str = "auto") -> str:
+    """``"onnxruntime"`` or ``"torch"`` for the configured backend and device.
+
+    ``auto`` picks torch when ``device`` resolves to CUDA (only the CPU build of onnxruntime
+    can be installed next to the core dependencies), else onnxruntime, so CPU-only machines
+    keep the original behaviour.
+    """
+    if backend not in DNSMOS_BACKENDS:
+        raise ValueError(f"unknown DNSMOS backend {backend!r}; expected one of {DNSMOS_BACKENDS}")
+    if backend != "auto":
+        return backend
+    return "torch" if resolve_device(device).type == "cuda" else "onnxruntime"
+
+
+def _ort_session(path: Path, device: str, num_threads: int) -> OnnxSessionLike:
+    import onnxruntime as ort
+
+    opts = ort.SessionOptions()
+    # 0 -> the thread count chosen by runtime.configure_threads (cgroup-aware); if that has
+    # not run either, onnxruntime's default (which counts the host's cores, not the quota).
+    n = num_threads if num_threads > 0 else cpu_threads(0)
+    if n > 0:
+        opts.intra_op_num_threads = n
+    sess: OnnxSessionLike = ort.InferenceSession(
+        str(path), sess_options=opts, providers=select_ort_providers(device)
+    )
+    return sess
+
+
+def _dnsmos_windows(audio: np.ndarray) -> tuple[list[np.ndarray], int]:
+    """Windows actually scored and ``num_hops``, exactly as ``dnsmos_local.py`` cuts them."""
+    fs = DNSMOS_SAMPLE_RATE
+    audio = np.asarray(audio, dtype=np.float32).reshape(-1)
+    if audio.size == 0:
+        raise ValueError("DNSMOS needs a non-empty waveform")
+    len_samples = int(DNSMOS_INPUT_LENGTH * fs)
+    while len(audio) < len_samples:
+        audio = np.append(audio, audio)
+    num_hops = int(np.floor(len(audio) / fs) - DNSMOS_INPUT_LENGTH) + 1
+    hop_len_samples = fs
+    segs = []
+    for idx in range(num_hops):
+        seg = audio[int(idx * hop_len_samples) : int((idx + DNSMOS_INPUT_LENGTH) * hop_len_samples)]
+        if len(seg) < len_samples:
+            continue
+        segs.append(seg)
+    return segs, num_hops
+
+
+class DnsmosP835:
+    """DNSMOS P.835 (SIG/BAK/OVRL) on raw 16 kHz waveforms, as in ``dnsmos_local.py``.
+
+    ``session`` is an onnxruntime session (or a fake with the same ``run``) or a
+    :class:`~hojo_jp.data.pipeline.dnsmos_torch.DnsmosTorch`. Windows of several clips are
+    scored together, ``batch_size`` windows per model call.
+    """
+
+    def __init__(self, session: OnnxSessionLike | DnsmosTorch, *, batch_size: int = 16) -> None:
+        if batch_size < 1:
+            raise ValueError(f"batch_size must be >= 1, got {batch_size}")
         self.session = session
+        self.batch_size = int(batch_size)
 
     @classmethod
     def from_path(
-        cls, path: str | Path, *, device: str = "auto", num_threads: int = 0
+        cls,
+        path: str | Path,
+        *,
+        device: str = "auto",
+        num_threads: int = 0,
+        backend: str = "auto",
+        batch_size: int = 16,
+        allow_tf32: bool = False,
     ) -> DnsmosP835:
-        import onnxruntime as ort
-
         p = Path(path).expanduser()
         if not p.is_file():
             raise FileNotFoundError(
@@ -225,13 +295,18 @@ class DnsmosP835:
                 "hojo_jp.data.pipeline.quality.ensure_dnsmos_model(model_dir) "
                 "or set dnsmos_auto_download: true."
             )
-        opts = ort.SessionOptions()
-        if num_threads > 0:
-            opts.intra_op_num_threads = num_threads
-        sess = ort.InferenceSession(
-            str(p), sess_options=opts, providers=select_ort_providers(device)
-        )
-        return cls(sess)
+        if select_dnsmos_backend(backend, device) == "torch":
+            # torch's CPU threads are process-wide (runtime.configure_threads).
+            model = DnsmosTorch.from_onnx(p, resolve_device(device), allow_tf32=allow_tf32)
+            return cls(model, batch_size=batch_size)
+        return cls(_ort_session(p, device, num_threads), batch_size=batch_size)
+
+    def _raw(self, batch: np.ndarray) -> np.ndarray:
+        if isinstance(self.session, DnsmosTorch):
+            out = self.session.run(batch)
+        else:
+            out = self.session.run(None, {"input_1": batch})[0]
+        return np.asarray(out, dtype=np.float64).reshape(batch.shape[0], 3)
 
     def score(self, audio: np.ndarray, sample_rate: int) -> DnsmosResult:
         return self.score_16k(
@@ -239,37 +314,35 @@ class DnsmosP835:
         )
 
     def score_16k(self, audio: np.ndarray) -> DnsmosResult:
-        fs = DNSMOS_SAMPLE_RATE
-        audio = np.asarray(audio, dtype=np.float32).reshape(-1)
-        if audio.size == 0:
-            raise ValueError("DNSMOS needs a non-empty waveform")
-        len_samples = int(DNSMOS_INPUT_LENGTH * fs)
-        while len(audio) < len_samples:
-            audio = np.append(audio, audio)
-        num_hops = int(np.floor(len(audio) / fs) - DNSMOS_INPUT_LENGTH) + 1
-        hop_len_samples = fs
-        segs = []
-        for idx in range(num_hops):
-            seg = audio[
-                int(idx * hop_len_samples) : int((idx + DNSMOS_INPUT_LENGTH) * hop_len_samples)
-            ]
-            if len(seg) < len_samples:
-                continue
-            segs.append(seg)
-        batch = np.stack(segs).astype(np.float32)
-        raw = np.asarray(self.session.run(None, {"input_1": batch})[0], dtype=np.float64)
-        raw = raw.reshape(len(segs), 3)
-        sig_raw, bak_raw, ovr_raw = raw[:, 0], raw[:, 1], raw[:, 2]
-        return DnsmosResult(
-            sig=float(np.mean(_P_SIG(sig_raw))),
-            bak=float(np.mean(_P_BAK(bak_raw))),
-            ovrl=float(np.mean(_P_OVR(ovr_raw))),
-            sig_raw=float(np.mean(sig_raw)),
-            bak_raw=float(np.mean(bak_raw)),
-            ovrl_raw=float(np.mean(ovr_raw)),
-            num_hops=num_hops,
-            num_segments=len(segs),
-        )
+        return self.score_16k_batch([audio])[0]
+
+    def score_16k_batch(self, audios: Sequence[np.ndarray]) -> list[DnsmosResult]:
+        """:meth:`score_16k` of every clip; their windows share model calls."""
+        cut = [_dnsmos_windows(a) for a in audios]
+        segs = [s for segs, _ in cut for s in segs]
+        raws = []
+        for i in range(0, len(segs), self.batch_size):
+            raws.append(self._raw(np.stack(segs[i : i + self.batch_size]).astype(np.float32)))
+        raw_all = np.concatenate(raws) if raws else np.zeros((0, 3))
+        results = []
+        start = 0
+        for clip_segs, num_hops in cut:
+            raw = raw_all[start : start + len(clip_segs)]
+            start += len(clip_segs)
+            sig_raw, bak_raw, ovr_raw = raw[:, 0], raw[:, 1], raw[:, 2]
+            results.append(
+                DnsmosResult(
+                    sig=float(np.mean(_P_SIG(sig_raw))),
+                    bak=float(np.mean(_P_BAK(bak_raw))),
+                    ovrl=float(np.mean(_P_OVR(ovr_raw))),
+                    sig_raw=float(np.mean(sig_raw)),
+                    bak_raw=float(np.mean(bak_raw)),
+                    ovrl_raw=float(np.mean(ovr_raw)),
+                    num_hops=num_hops,
+                    num_segments=len(clip_segs),
+                )
+            )
+        return results
 
 
 # ---------------------------------------------------------------------------
@@ -671,7 +744,15 @@ class QualityConfig:
     dnsmos_model_path: str | None = None  # default <model_dir>/dnsmos/sig_bak_ovr.onnx
     dnsmos_auto_download: bool = False
     dnsmos_device: str = "auto"  # auto | cpu | cuda
-    dnsmos_num_threads: int = 0  # 0 = onnxruntime default
+    # auto = torch when the device resolves to CUDA, else onnxruntime (the CPU behaviour).
+    dnsmos_backend: str = "auto"  # auto | onnxruntime | torch
+    # 9.01 s windows per model call. A window costs ~39 GFLOP and ~110 MB of activations
+    # (dnsmos_torch docstring), so 16 needs ~1.8 GB of GPU memory plus cuDNN workspace.
+    # torch on CPU (only when forced) is fastest at 2-8 and ~5x slower at 16 (M4 Max).
+    dnsmos_batch_size: int = 16
+    dnsmos_allow_tf32: bool = False  # torch on Ampere+: keep fp32 convolutions by default
+    # onnxruntime intra-op threads; 0 = runtime.configure_threads' choice, else ORT default.
+    dnsmos_num_threads: int = 0
     min_dnsmos_ovrl: float | None = 3.0
     min_dnsmos_sig: float | None = None
     min_dnsmos_bak: float | None = None
@@ -727,6 +808,12 @@ class QualityConfig:
     def __post_init__(self) -> None:
         if self.dnsmos_device not in ("auto", "cpu", "cuda"):
             raise ValueError(f"dnsmos_device must be auto|cpu|cuda, got {self.dnsmos_device!r}")
+        if self.dnsmos_backend not in DNSMOS_BACKENDS:
+            raise ValueError(
+                f"dnsmos_backend must be one of {DNSMOS_BACKENDS}, got {self.dnsmos_backend!r}"
+            )
+        if self.dnsmos_batch_size < 1:
+            raise ValueError(f"dnsmos_batch_size must be >= 1, got {self.dnsmos_batch_size}")
         for name in ("clip_abs_threshold", "clip_plateau_rel"):
             v = getattr(self, name)
             if not 0.0 < v <= 1.0:
@@ -770,8 +857,9 @@ _REASON_ORDER = (
 class QualityStage:
     """Pipeline stage ``"quality"`` (see the module docstring for the rejection policy).
 
-    ``dnsmos`` may be a :class:`DnsmosP835` or any onnxruntime-session-like object (tests
-    inject fakes); otherwise the ONNX file is loaded on first use. ``embed_fn`` maps a
+    ``dnsmos`` may be a :class:`DnsmosP835`, a :class:`DnsmosTorch` or any
+    onnxruntime-session-like object (tests inject fakes); otherwise the ONNX file is loaded
+    on first use. DNSMOS runs once per ``process`` call over all valid items. ``embed_fn`` maps a
     16 kHz mono window to a speaker embedding. ``timings`` accumulates seconds per check.
     """
 
@@ -781,7 +869,7 @@ class QualityStage:
         self,
         config: QualityConfig | Mapping[str, Any] | None = None,
         *,
-        dnsmos: DnsmosP835 | OnnxSessionLike | None = None,
+        dnsmos: DnsmosP835 | DnsmosTorch | OnnxSessionLike | None = None,
         embed_fn: Callable[[np.ndarray], np.ndarray] | None = None,
     ) -> None:
         if config is None:
@@ -792,7 +880,7 @@ class QualityStage:
         if dnsmos is None or isinstance(dnsmos, DnsmosP835):
             self._dnsmos = dnsmos
         else:
-            self._dnsmos = DnsmosP835(dnsmos)
+            self._dnsmos = DnsmosP835(dnsmos, batch_size=config.dnsmos_batch_size)
         self.embed_fn = embed_fn
         self.timings: dict[str, float] = {}
 
@@ -807,31 +895,60 @@ class QualityStage:
             if not path.is_file() and cfg.dnsmos_auto_download and not cfg.dnsmos_model_path:
                 path = ensure_dnsmos_model(cfg.model_dir)
             self._dnsmos = DnsmosP835.from_path(
-                path, device=cfg.dnsmos_device, num_threads=cfg.dnsmos_num_threads
+                path,
+                device=cfg.dnsmos_device,
+                num_threads=cfg.dnsmos_num_threads,
+                backend=cfg.dnsmos_backend,
+                batch_size=cfg.dnsmos_batch_size,
+                allow_tf32=cfg.dnsmos_allow_tf32,
             )
         return self._dnsmos
 
     # -- stage -------------------------------------------------------------
     def process(self, items: Sequence[Item]) -> None:
+        """Validate and resample every item, score DNSMOS for all at once, then judge each."""
         if not self.config.enabled:
             return
-        for item in items:
-            self._process_one(item)
+        cfg = self.config
+        prepared = [p for item in items if (p := self._prepare(item)) is not None]
+        scores: list[DnsmosResult | None] = [None] * len(prepared)
+        if cfg.dnsmos_enabled and prepared:
+            model = self._dnsmos_model()
+            t0 = time.perf_counter()
+            audios = []
+            for _, _, a16 in prepared:
+                assert a16 is not None  # resampled whenever DNSMOS is enabled
+                audios.append(a16)
+            scores = list(model.score_16k_batch(audios))
+            self._tick("dnsmos", t0)
+        for (item, x, a16), dn in zip(prepared, scores, strict=True):
+            self._judge(item, x, a16, dn)
 
-    def _process_one(self, item: Item) -> None:
+    def _prepare(self, item: Item) -> tuple[Item, np.ndarray, np.ndarray | None] | None:
+        """``(item, waveform, 16 kHz copy)``, or ``None`` after rejecting unusable audio."""
         cfg = self.config
         x = np.asarray(item.audio, dtype=np.float32).reshape(-1)
         sr = int(item.sample_rate)
         if x.size == 0 or sr <= 0:
             item.reject(self.name, "empty_audio", num_samples=int(x.size), sample_rate=sr)
-            return
+            return None
         if not np.all(np.isfinite(x)):
             item.reject(self.name, "non_finite_audio")
-            return
+            return None
         if not np.any(x != 0.0):
             item.reject(self.name, "empty_audio", num_samples=int(x.size), all_zero=True)
-            return
+            return None
+        a16: np.ndarray | None = None
+        if cfg.dnsmos_enabled or cfg.snr_enabled or cfg.bgm_enabled or cfg.multi_speaker_enabled:
+            t0 = time.perf_counter()
+            a16 = _resample(x, sr, ANALYSIS_SR)
+            self._tick("resample", t0)
+        return item, x, a16
 
+    def _judge(
+        self, item: Item, x: np.ndarray, a16: np.ndarray | None, dn: DnsmosResult | None
+    ) -> None:
+        cfg = self.config
         failures: list[dict[str, Any]] = []
 
         def metric(key: str, value: Any) -> None:
@@ -855,12 +972,6 @@ class QualityStage:
                     }
                 )
             return bad
-
-        a16: np.ndarray | None = None
-        if cfg.dnsmos_enabled or cfg.snr_enabled or cfg.bgm_enabled or cfg.multi_speaker_enabled:
-            t0 = time.perf_counter()
-            a16 = _resample(x, sr, ANALYSIS_SR)
-            self._tick("resample", t0)
 
         if cfg.clipping_enabled:
             t0 = time.perf_counter()
@@ -894,19 +1005,15 @@ class QualityStage:
             check("low_snr", "simple_snr_db", simple, cfg.min_simple_snr_db, "min")
             self._tick("snr", t0)
 
-        if cfg.dnsmos_enabled and a16 is not None:
-            model = self._dnsmos_model()
-            t0 = time.perf_counter()
-            res = model.score_16k(a16)
-            check("low_dnsmos", "dnsmos_ovrl", res.ovrl, cfg.min_dnsmos_ovrl, "min")
-            check("low_dnsmos", "dnsmos_sig", res.sig, cfg.min_dnsmos_sig, "min")
-            check("low_dnsmos", "dnsmos_bak", res.bak, cfg.min_dnsmos_bak, "min")
-            metric("dnsmos_ovrl_raw", res.ovrl_raw)
-            metric("dnsmos_sig_raw", res.sig_raw)
-            metric("dnsmos_bak_raw", res.bak_raw)
-            metric("dnsmos_num_hops", res.num_hops)
-            metric("dnsmos_num_segments", res.num_segments)
-            self._tick("dnsmos", t0)
+        if dn is not None:  # scored for all items in process() (timing key "dnsmos")
+            check("low_dnsmos", "dnsmos_ovrl", dn.ovrl, cfg.min_dnsmos_ovrl, "min")
+            check("low_dnsmos", "dnsmos_sig", dn.sig, cfg.min_dnsmos_sig, "min")
+            check("low_dnsmos", "dnsmos_bak", dn.bak, cfg.min_dnsmos_bak, "min")
+            metric("dnsmos_ovrl_raw", dn.ovrl_raw)
+            metric("dnsmos_sig_raw", dn.sig_raw)
+            metric("dnsmos_bak_raw", dn.bak_raw)
+            metric("dnsmos_num_hops", dn.num_hops)
+            metric("dnsmos_num_segments", dn.num_segments)
 
         if cfg.bgm_enabled and a16 is not None:
             t0 = time.perf_counter()

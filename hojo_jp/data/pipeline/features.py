@@ -380,6 +380,15 @@ def embed_speakers(
 # ---------------------------------------------------------------------------
 
 
+def _is_out_of_memory(exc: BaseException) -> bool:
+    """CUDA / cuDNN allocation failures (``torch.OutOfMemoryError`` or the message)."""
+    oom_type = getattr(torch, "OutOfMemoryError", None)
+    if oom_type is not None and isinstance(exc, oom_type):
+        return True
+    text = str(exc).lower()
+    return "out of memory" in text or "cudnn_status_alloc_failed" in text
+
+
 class FeatureStage:
     """Pipeline stage that fills ``item.latent`` and ``item.speaker_embedding``.
 
@@ -406,6 +415,9 @@ class FeatureStage:
         self._speaker_dir: Path | None = None
         self._vae: torch.nn.Module | None = vae
         self._spk: torch.nn.Module | None = speaker_encoder
+        self._vae_cap_samples: int | None = None
+        self._hop = VAE_HOP_LENGTH
+        self._vae_sr = VAE_SAMPLE_RATE
         if not config.enabled:
             return
         if self._vae is None:
@@ -481,28 +493,85 @@ class FeatureStage:
             return torch.autocast("cuda", dtype=torch.bfloat16)
         return nullcontext()
 
+    @property
+    def vae_batch_cap_seconds(self) -> float | None:
+        """Padded seconds per VAE batch learned from out-of-memory errors (None = no cap)."""
+        if self._vae_cap_samples is None:
+            return None
+        return self._vae_cap_samples / self._vae_sr
+
+    def _padded_samples(self, waves: list[torch.Tensor], batch: list[int]) -> int:
+        frames = max(max(1, math.ceil(int(waves[i].numel()) / self._hop)) for i in batch)
+        return len(batch) * frames * self._hop
+
     def _encode_vae(self, waves: list[torch.Tensor]) -> list[torch.Tensor | None]:
         assert self._vae is not None
         out: list[torch.Tensor | None] = [None] * len(waves)
         max_samples = int(self.config.max_batch_seconds * self._vae_sr)
+        if self._vae_cap_samples is not None:
+            max_samples = min(max_samples, self._vae_cap_samples)
         plan = plan_vae_batches(
             [int(w.numel()) for w in waves], self.config.batch_size, max_samples
         )
         for batch in plan:
-            try:
-                with self._autocast():
-                    latents = encode_latents(self._vae, [waves[i] for i in batch], self._hop)
-            except RuntimeError:
-                if len(batch) == 1:
-                    raise
-                logger.warning("features: VAE batch of %d failed; retrying one by one", len(batch))
-                latents = []
-                for i in batch:
-                    with self._autocast():
-                        latents.extend(encode_latents(self._vae, [waves[i]], self._hop))
-            for i, lat in zip(batch, latents, strict=True):
-                out[i] = lat
+            self._encode_vae_batch(waves, batch, out)
         return out
+
+    def _encode_vae_batch(
+        self, waves: list[torch.Tensor], batch: list[int], out: list[torch.Tensor | None]
+    ) -> None:
+        """Encode one planned batch. Out of memory: halve the batch (recursively) and cap
+        later batches at half the padded size that failed. Other errors: one by one.
+
+        The 2026-12-16 Vast run logged "VAE batch of 32 failed" with
+        ``max_batch_seconds: 600``: the encoder keeps about 85 MB of activations per padded
+        second (128 channels at 24 kHz, measured on CPU), so 600 s needs ~50 GB on a 24 GB
+        GPU. The exception text is now logged so the cause is visible.
+        """
+        assert self._vae is not None
+        padded = self._padded_samples(waves, batch)
+        cap = self._vae_cap_samples
+        if len(batch) > 1 and cap is not None and padded > cap:
+            half = len(batch) // 2
+            self._encode_vae_batch(waves, batch[:half], out)
+            self._encode_vae_batch(waves, batch[half:], out)
+            return
+        try:
+            with self._autocast():
+                latents = encode_latents(self._vae, [waves[i] for i in batch], self._hop)
+        except RuntimeError as exc:
+            if len(batch) == 1:
+                raise
+            reason = f"{type(exc).__name__}: {str(exc).strip().splitlines()[0][:300]}"
+            if _is_out_of_memory(exc):
+                del exc
+                self._vae_cap_samples = max(1, padded // 2)
+                if self.device.type == "cuda":
+                    torch.cuda.empty_cache()
+                logger.warning(
+                    "features: VAE batch of %d (%.1f padded s) ran out of memory (%s); "
+                    "splitting it and capping VAE batches at %.1f padded s",
+                    len(batch),
+                    padded / self._vae_sr,
+                    reason,
+                    self._vae_cap_samples / self._vae_sr,
+                )
+                half = len(batch) // 2
+                self._encode_vae_batch(waves, batch[:half], out)
+                self._encode_vae_batch(waves, batch[half:], out)
+                return
+            logger.warning(
+                "features: VAE batch of %d (%.1f padded s) failed (%s); retrying one by one",
+                len(batch),
+                padded / self._vae_sr,
+                reason,
+            )
+            latents = []
+            for i in batch:
+                with self._autocast():
+                    latents.extend(encode_latents(self._vae, [waves[i]], self._hop))
+        for i, lat in zip(batch, latents, strict=True):
+            out[i] = lat
 
     def process(self, items: Sequence[Item]) -> None:
         if not self.config.enabled or not items:

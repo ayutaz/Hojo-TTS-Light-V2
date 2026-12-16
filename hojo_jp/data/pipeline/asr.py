@@ -206,6 +206,9 @@ class TransformersWhisperBackend:
         self.model = AutoModelForSpeechSeq2Seq.from_pretrained(model_id, **model_kwargs)
         self.model.to(self.device).eval()
         self._torch = torch
+        # Log-mel features on the GPU too (the Whisper feature extractor computes its STFT
+        # with torch on ``device``); falls back to CPU if the processor has no such argument.
+        self._feature_device: str | None = None
 
     def transcribe(self, batch: Sequence[np.ndarray]) -> list[str]:
         out: list[str] = []
@@ -213,13 +216,22 @@ class TransformersWhisperBackend:
             chunk = [
                 np.asarray(a, dtype=np.float32) for a in batch[start : start + self.batch_size]
             ]
-            features = self.processor(chunk, sampling_rate=ASR_SAMPLE_RATE, return_tensors="pt")
+            features = self._features(chunk)
             inputs = features.input_features.to(self.device, self.dtype)
             with self._torch.inference_mode():
                 ids = self.model.generate(inputs, **self.generate_kwargs)
             texts = self.processor.batch_decode(ids, skip_special_tokens=True)
             out.extend(str(t).strip() for t in texts)
         return out
+
+    def _features(self, chunk: list[np.ndarray]) -> Any:
+        kwargs: dict[str, Any] = {"sampling_rate": ASR_SAMPLE_RATE, "return_tensors": "pt"}
+        if str(self.device).startswith("cuda") and self._feature_device != "cpu":
+            try:
+                return self.processor(chunk, device=str(self.device), **kwargs)
+            except TypeError:
+                self._feature_device = "cpu"
+        return self.processor(chunk, **kwargs)
 
 
 def _transformers_whisper_factory(cfg: AsrConfig) -> AsrBackend:

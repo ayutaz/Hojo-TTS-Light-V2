@@ -210,6 +210,18 @@ def test_config_rejects_bad_values() -> None:
         QualityConfig.from_mapping({"clip_plateau_rel": 1.5})
     with pytest.raises(ValueError):
         QualityConfig.from_mapping({"dnsmos_device": "tpu"})
+    with pytest.raises(ValueError, match="dnsmos_backend"):
+        QualityConfig.from_mapping({"dnsmos_backend": "tensorrt"})
+    with pytest.raises(ValueError, match="dnsmos_batch_size"):
+        QualityConfig.from_mapping({"dnsmos_batch_size": 0})
+
+
+def test_config_dnsmos_backend_defaults() -> None:
+    cfg = QualityConfig()
+    assert cfg.dnsmos_backend == "auto"
+    assert cfg.dnsmos_batch_size == 16
+    assert cfg.dnsmos_allow_tf32 is False
+    assert cfg.dnsmos_device == "auto"
 
 
 # ---------------------------------------------------------------------------
@@ -672,3 +684,99 @@ def test_dnsmos_model_is_loaded_lazily_once(monkeypatch: pytest.MonkeyPatch) -> 
     stage.process([make_item(speech_like())])
     stage.process([make_item(speech_like(), utt_id="u2")])
     assert loads == [Path("/x/model.onnx")]
+
+
+def test_dnsmos_model_gets_backend_batch_and_tf32_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[dict[str, Any]] = []
+
+    def fake_from_path(cls: type[DnsmosP835], path: Path, **kw: Any) -> DnsmosP835:
+        seen.append(kw)
+        return DnsmosP835(FakeSession((3.6, 4.0, 3.4)))
+
+    monkeypatch.setattr(DnsmosP835, "from_path", classmethod(fake_from_path))
+    cfg = QualityConfig.from_mapping(
+        {
+            **only(dnsmos=True),
+            "dnsmos_model_path": "/x/model.onnx",
+            "dnsmos_backend": "torch",
+            "dnsmos_device": "cpu",
+            "dnsmos_batch_size": 5,
+            "dnsmos_allow_tf32": True,
+            "dnsmos_num_threads": 2,
+        }
+    )
+    QualityStage(cfg).process([make_item(speech_like())])
+    assert seen == [
+        {"device": "cpu", "num_threads": 2, "backend": "torch", "batch_size": 5, "allow_tf32": True}
+    ]
+
+
+class ContentSession:
+    """Fake session whose raw scores depend only on each window (batching cannot matter)."""
+
+    def __init__(self) -> None:
+        self.batch_sizes: list[int] = []
+
+    def run(self, output_names: Any, input_feed: dict[str, np.ndarray]) -> list[np.ndarray]:
+        x = input_feed["input_1"].astype(np.float64)
+        self.batch_sizes.append(int(x.shape[0]))
+        a = np.abs(x)
+        return [np.stack([1.5 + 20 * a.mean(1), 2 + 5 * a.max(1), 1.8 + 30 * a.mean(1)], axis=1)]
+
+
+def _mixed_items() -> list[Item]:
+    rng = np.random.default_rng(9)
+    clipped = np.clip(speech_like() * 6.0, -1.0, 1.0).astype(np.float32)
+    clipped = clipped + chord(SR, clipped.size, amp=0.05)
+    return [
+        make_item(speech_like(), utt_id="clean"),
+        make_item(np.zeros(0), utt_id="empty"),
+        make_item(clipped, utt_id="clipped"),
+        make_item(np.concatenate([speech_like(seed=s) for s in range(6)]), utt_id="long"),
+        make_item(np.full(SR, np.nan, np.float32), utt_id="nan"),
+        make_item((0.05 * rng.standard_normal(3 * SR)).astype(np.float32), utt_id="noise"),
+        make_item(np.zeros(SR), utt_id="silent"),
+        make_item(speech_like(22_050, seed=4), sr=22_050, utt_id="sr22k"),
+    ]
+
+
+def test_stage_batches_dnsmos_and_matches_one_by_one() -> None:
+    cfg = QualityConfig(dnsmos_batch_size=3, min_dnsmos_ovrl=2.0)
+    batched_sess = ContentSession()
+    batched_stage = QualityStage(cfg, dnsmos=batched_sess)
+    batched = _mixed_items()
+    batched_stage.process(batched)
+    single_sess = ContentSession()
+    single_stage = QualityStage(cfg, dnsmos=single_sess)
+    singles = _mixed_items()
+    for it in singles:
+        single_stage.process([it])
+    for b, s in zip(batched, singles, strict=True):
+        assert list(b.metrics) == list(s.metrics), b.utt_id  # same keys in the same order
+        assert b.metrics == s.metrics, b.utt_id
+        assert b.decisions == s.decisions, b.utt_id
+    assert all(1 <= n <= 3 for n in batched_sess.batch_sizes)
+    assert sum(batched_sess.batch_sizes) == sum(single_sess.batch_sizes)
+    # DNSMOS ran once for the whole call (in batches of 3), not once per item.
+    assert len(batched_sess.batch_sizes) == -(-sum(batched_sess.batch_sizes) // 3)
+    reasons = {it.utt_id: (it.rejection.reason if it.rejection else None) for it in batched}
+    assert reasons["empty"] == reasons["silent"] == "empty_audio"
+    assert reasons["nan"] == "non_finite_audio"
+    assert reasons["clipped"] == "clipping"
+    for key in ("resample", "dnsmos", "clipping", "snr", "bgm", "multi_speaker"):
+        assert batched_stage.timings[key] >= 0.0
+
+
+def test_stage_skips_dnsmos_when_no_item_is_valid(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*a: Any, **k: Any) -> Any:
+        raise AssertionError("model must not be loaded")
+
+    monkeypatch.setattr(DnsmosP835, "from_path", classmethod(fail))
+    cfg = QualityConfig.from_mapping({"dnsmos_model_path": "/x/model.onnx"})
+    items = [make_item(np.zeros(0)), make_item(np.zeros(SR), utt_id="u2")]
+    stage = QualityStage(cfg)
+    stage.process(items)
+    stage.process([])
+    assert all(it.rejected for it in items)

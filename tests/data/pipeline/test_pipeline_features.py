@@ -487,3 +487,89 @@ def test_real_weights_end_to_end() -> None:
     assert prov["vae_sha256"] == weights_fingerprint(_REAL_VAE_DIR)
     assert len(prov["speaker_encoder_sha256"]) == 64
     stage.close()
+
+
+# ---------------------------------------------------------------------------
+# VAE batch failures (2026-12-16 Vast run: "VAE batch of 32 failed; retrying one by one")
+# ---------------------------------------------------------------------------
+
+
+class _FailingEncoder(torch.nn.Module):
+    """Wraps the tiny encoder; raises like CUDA when a batch is larger than ``limit``."""
+
+    def __init__(self, inner: torch.nn.Module, limit: int, exc: type[Exception], msg: str):
+        super().__init__()
+        self.inner = inner
+        self.limit = limit
+        self.exc = exc
+        self.msg = msg
+        self.failures = 0
+        self.batch_sizes: list[int] = []
+
+    def forward(self, x: torch.Tensor) -> Any:
+        if x.shape[0] * x.shape[-1] > self.limit:
+            self.failures += 1
+            raise self.exc(self.msg)
+        self.batch_sizes.append(int(x.shape[0]))
+        return self.inner(x)
+
+
+class _WrappedVae(torch.nn.Module):
+    def __init__(self, encoder: torch.nn.Module) -> None:
+        super().__init__()
+        self.encoder = encoder
+        self.hop_length = VAE_HOP_LENGTH
+        self.sample_rate = VAE_SAMPLE_RATE
+
+
+def test_vae_out_of_memory_splits_batch_and_caps_later_batches(
+    tiny_vae: AudioVAE, tiny_spk: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    enc = _FailingEncoder(
+        tiny_vae.encoder,
+        limit=3 * 24000,  # 3 padded seconds
+        exc=torch.OutOfMemoryError,
+        msg="CUDA out of memory. Tried to allocate 20.00 GiB",
+    )
+    stage = _stage(_WrappedVae(enc), tiny_spk, batch_size=8, max_batch_seconds=600.0)
+    lengths = [24000] * 8
+    items = [_item(f"u{i}", _noise(n, 900 + i)) for i, n in enumerate(lengths)]
+    with caplog.at_level("WARNING"):
+        stage.process(items)
+    assert all(not it.rejected for it in items)
+    for it in items:
+        ref = _official_latent(tiny_vae, torch.from_numpy(it.audio)).numpy()
+        np.testing.assert_allclose(it.latent, ref, atol=BATCH_ATOL, rtol=0)
+    # 8 -> 4 -> 2 (fits): split in halves, not one by one
+    assert enc.failures == 2 and set(enc.batch_sizes) == {2}
+    text = caplog.text
+    assert "OutOfMemoryError" in text and "Tried to allocate 20.00 GiB" in text
+    # the learned cap keeps the next shard's batches from failing again
+    enc.failures = 0
+    stage.process([_item(f"v{i}", _noise(24000, 950 + i)) for i in range(8)])
+    assert enc.failures == 0
+    # 2 items of 1 s, each padded to 13 VAE frames
+    assert stage.vae_batch_cap_seconds == pytest.approx(2 * 13 * VAE_HOP_LENGTH / 24000)
+
+
+def test_vae_other_runtime_error_is_logged_and_retried_one_by_one(
+    tiny_vae: AudioVAE, tiny_spk: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    enc = _FailingEncoder(
+        tiny_vae.encoder, limit=25_000, exc=RuntimeError, msg="Sizes of tensors must match"
+    )
+    stage = _stage(_WrappedVae(enc), tiny_spk, batch_size=4)
+    items = [_item(f"u{i}", _noise(24000, 990 + i)) for i in range(3)]
+    with caplog.at_level("WARNING"):
+        stage.process(items)
+    assert all(not it.rejected for it in items)
+    assert enc.batch_sizes == [1, 1, 1]
+    assert "RuntimeError: Sizes of tensors must match" in caplog.text
+    assert stage.vae_batch_cap_seconds is None  # only out-of-memory lowers the cap
+
+
+def test_vae_out_of_memory_on_single_item_raises(tiny_vae: AudioVAE, tiny_spk: Any) -> None:
+    enc = _FailingEncoder(tiny_vae.encoder, limit=10, exc=torch.OutOfMemoryError, msg="oom")
+    stage = _stage(_WrappedVae(enc), tiny_spk)
+    with pytest.raises(torch.OutOfMemoryError):
+        stage.process([_item("u0", _noise(24000, 1))])

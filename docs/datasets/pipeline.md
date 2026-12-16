@@ -85,8 +85,9 @@
 
 - shard は `*.tmp` に書いてから名前を変え、最後に `shards/shard-XXXXX.done.json` を書きます。再実行すると完了マーカーのある shard は飛ばし、それ以外は最初から書き直します。
 - 入力の順番が決まっていることが前提です（ソースは決定的な順に列挙すること）。飛ばす shard の入力も読み進めるので、ソースは波形の読み込みを遅延させると速くなります。
-- `--num-workers N --worker-index i` で、`shard id % N == i` の shard だけを処理します（GPU ごとに 1 プロセスなど）。全員が終わったら `--summary-only` で集計し直します。
-- `limit_hours`（または `--limit-hours`）で、入力が指定時間に達した shard で止まります。
+- `--num-workers N --worker-index i` で、`shard id % N == i` の shard だけを処理します（1 GPU を複数プロセスで分ける、GPU ごとに 1 プロセスなど）。全員が終わったら `--summary-only` で集計し直します。各ワーカーは全入力を読み進める（gol のソースは波形を読み込み時に復号する）ので、読み込み（実測 2 s/h）はワーカー数ぶん重複します。
+- `limit_hours`（または `--limit-hours`）で、入力が指定時間に達した shard で止まります。複数ワーカーでは合計の時間で、各ワーカーは `limit_hours / N` で止まります。
+- 1 台の中の推奨（RTX 4090 24 GB・32 CPU）は第 10 節。
 
 ## 4. データセットのバージョン
 
@@ -129,7 +130,9 @@ trim              6        1   83.3%      13.9  no_speech=1
 ...
 ```
 
-- Vast.ai で「10 時間分で前処理速度と採用率を測る」には `configs/data/vast_benchmark_10h.yaml` を使います（`limit_hours: 10`）。
+- 段階の中の内訳（`quality.dnsmos`、`asr.asr`、`features.vae` など、各段階の `timings`）も shard ごとに `stage_detail_seconds` として完了マーカーと `summary.json` に入り、表の下に `detail (s/h)` として出ます。
+- 進捗: `runtime.progress_every`（既定 500、`--progress-every`、0 で無効）件ごとに、shard 内の件数・入力時間・s/h と、段階ごと・内訳ごとの秒をログに出します（`progress shard 0: 200/500 items, ...`）。
+- Vast.ai で「10 時間分で前処理速度と採用率を測る」には `configs/data/vast_bench_local.yaml`（tar を手元に置く。`scripts/vast_jobs/p1_bench_local.sh`）か `configs/data/vast_benchmark_10h.yaml`（HTTP の範囲読み出し）を使います（`limit_hours: 10`）。
 
 ## 7. 既定の閾値（出発点。実データの分布で調整する）
 
@@ -175,7 +178,7 @@ trim              6        1   83.3%      13.9  no_speech=1
 
 ## 9. 依存と重さ
 
-新しい依存は足していません（pyproject は変更なし）。
+新しい依存は足していません（pyproject は変更なし）。DNSMOS と Silero の GPU 実行は、onnxruntime-gpu ではなく torch への移植で行います（第 10 節）。
 
 | 用途 | 使うもの | 重さ |
 |---|---|---|
@@ -187,3 +190,40 @@ trim              6        1   83.3%      13.9  no_speech=1
 | 設定 | pyyaml（huggingface-hub の依存なので常に入っている） | — |
 
 モデルの置き場所は `~/.cache/hojo_jp/models`（設定の `model_dir` で変更可）と HF のキャッシュです。
+
+## 10. 速度の改善（2026-12-16）
+
+### 10.1 出発点（Vast RTX 4090 + 32 CPU、1 プロセス、gol の tar を手元に置いて読む）
+
+入力 2.41 時間（2,000 発話）に 694 秒 = **入力 1 時間あたり 288 秒**。段階別: quality（DNSMOS）299 / asr 109 / resample 89 / trim 88 / loudness 76 / features 28 / source 5 秒。CPU 3100 % 張り付き、GPU 使用率ほぼ 0 %。onnxruntime は CPU 版（providers: Azure, CPU）で DNSMOS も CPU。`features: VAE batch of 32 failed; retrying one by one` が出た。
+
+### 10.2 原因と対策
+
+| 原因 | 対策 |
+|---|---|
+| スレッドの過剰。コンテナは cgroup で 32 CPU に制限されているのに、torch と onnxruntime はホストのコア数ぶんスレッドを作る。Mac では resample 0.6 ms・loudness 1.2 ms / 発話なのに、Vast では 40 ms 前後だった | `runtime.py` の `configure_threads`: `cpu.max`（cgroup v2）か `cfs_quota_us`（v1）と affinity から使える CPU 数を求め、`// ワーカー数` を torch の intra-op に。onnxruntime のセッションも同じ数（`runtime.num_threads: auto`、`--num-threads`） |
+| DNSMOS が CPU（onnxruntime-gpu が無い） | DNSMOS P.835 を torch に移植（`dnsmos_torch.py`）。全発話の 9.01 秒窓をまとめて GPU で推論（`dnsmos_backend: auto` は cuda なら torch、CPU では従来の onnxruntime） |
+| Silero VAD が CPU で 32 ms チャンクごとに逐次 | Silero v5 を torch に移植（`silero_torch.py`）。encoder は状態に依存しないので全チャンクを一度に通し、LSTM だけを時間方向に回す |
+| resample・loudness が 1 発話ずつ CPU | 同じサンプルレートの発話をゼロ詰めで束ね、デバイス上で一括（`device: auto`）。loudness の K 特性フィルタはバッチで計算 |
+| VAE のバッチが OOM | `max_batch_seconds: 600` は VAE の活性だけで約 50 GB（CPU で実測 85 MB / 秒。encoder は 24 kHz で 128 ch）。OOM の例外を記録し、バッチを半分に割って再試行し、以後のバッチの上限を失敗した大きさの半分にする。設定は 60 秒（約 5 GB） |
+| ASR の log-mel が CPU | Whisper の特徴抽出（torch の STFT）を GPU で（`device=` を渡す） |
+
+onnxruntime-gpu を使わない理由: core 依存の `onnxruntime`（CPU 版、上流の `onnx/infer.py` が使う）と同じ `onnxruntime/` に入るため、同時に入ると壊れる。core から外すのは「extra の追加のみ」の範囲を超え、CUDA 12 と cuDNN 9 の組み合わせ（torch 2.7.1+cu128 同梱の nvidia-* と共有できるか）も実機で確かめる必要がある。torch への移植は重みを同じ ONNX ファイルから読み（`onnx_weights.py` が protobuf を直接読む。onnx パッケージは不要）、onnxruntime との数値一致を Mac のテストで確かめられる。
+
+### 10.3 数値の一致（Mac のテスト）
+
+- DNSMOS: torch（CPU）と onnxruntime（CPU）の raw 出力の差は最大 1.2e-6（M4 Max）。複数発話を 1 回にまとめた結果は 1 本ずつと一致（1e-5 以内）。
+- Silero: torch と onnxruntime の確率の差は最大 4.2e-7。Mac CPU でも torch 版の方が速い（ORT 0.41 s に対し torch 0.08〜0.10 s、64 発話）ので `backend: auto` は常に torch。
+- resample のバッチ版と 1 本ずつの差は最大 6.0e-7。loudness のバッチ版は既存の `integrated_loudness` と LUFS で一致（テスト）。
+- CUDA の経路は Mac では skip。GPU と CPU の一致は Vast で `pytest -m gpu` 相当（CUDA があると走るテスト）で確かめる。
+
+### 10.4 1 台の中の複数プロセス（推奨: RTX 4090 24 GB・32 CPU で 3 プロセス）
+
+- `scripts/vast_jobs/p1_bench_local.sh` は `WORKERS`（既定 3）個のプロセスを起動し、各プロセスに `--cuda-memory-fraction 0.95/WORKERS`、CPU スレッドは `cgroup の CPU 数 // WORKERS`（32 CPU なら 10）。`PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`。モデル（Silero・DNSMOS・kotoba-whisper）は起動前に 1 回だけ取得する。
+- GPU メモリの見積り（1 プロセス）: kotoba-whisper fp16 の重み約 1.5 GB、VAE は 85 MB / 秒 × `max_batch_seconds` 60 = 約 5 GB、DNSMOS は 16 窓で 2〜3 GB、ASR バッチ 16。段階のピークは重ならないので 1 プロセス 7 GB 前後、3 プロセスで 24 GB に収まる見込み。上限を超えると VAE はバッチを半分にする。
+- 旧設定の約 21 GB は、`max_batch_seconds: 600` の VAE が OOM するまで確保した分。
+
+### 10.5 見込み（未実測。Vast で確かめる）
+
+- 1 プロセス: resample・trim・loudness・DNSMOS が GPU とスレッド修正で各数 s/h、ASR は 20〜45 s/h、features 12 s/h、text（Mecari）と quality の numpy 判定（BGM・F0）が合わせて 30 s/h 前後で、全体 60〜90 s/h（旧 288 s/h）。
+- 3 プロセス: CPU の部分が並ぶので 1 台で 25〜40 s/h。1,000 時間なら 1 台 7〜11 時間、4 台で 2〜3 時間。

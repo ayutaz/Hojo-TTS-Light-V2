@@ -28,6 +28,7 @@ loss:
     beta_w2: 1.0                 # 参照モデル（凍結した J1）との速度の二乗差（式 8 の β_W2）
     lambda_stop: 1.0             # フレーム単位の stop 教師（SFT の stop loss と同じ重み）
     lambda_grow: 1.0
+    neg_weight_cap: 0.5          # 負の重みを -0.5 で止める（β_W2 未満。超えると損失に下限が無く発散する）
     time_samples: 4              # 1 フレームあたりの t の数（J1 の K=4 と同じ）
     cfg_strength: 0.0            # ADR-007: FM は dt=0・cfg=0 で評価する
     dt: 0.0

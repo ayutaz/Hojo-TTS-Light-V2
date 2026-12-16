@@ -21,7 +21,12 @@ One call = one micro-batch of ``P`` prompts:
      targets (``"end"``: continue until ``t_end + stop_pad_s``, stop there; ``"early"``:
      continue on every frame of a clean prefix that stopped too soon), mean over frames.
 
-``w`` is a constant (no gradient). Each candidate counts once in the FM / W2 means regardless
+``w`` is a constant (no gradient). Negative weights push ``FM_k`` *up*, a term without a lower
+bound; ``beta_w2 * W2_k`` only bounds it while ``|w_k| < lambda_grow^-1 * beta_w2``
+(``-|w| ||v - u||^2 + beta ||v - v_ref||^2`` is bounded below iff ``|w| < beta``). With
+``adv_clip`` 3 and ``beta_w2`` 1 the J1 run diverged after ~440 updates (FM 0.6 -> 7, grad 11), so
+``neg_weight_cap`` clips negative weights to ``-neg_weight_cap`` (must be ``< beta_w2 / lambda_grow``).
+Each candidate counts once in the FM / W2 means regardless
 of its length (a runaway candidate cannot dominate the batch).
 
 Returned keys (logged by the trainer as ``loss/<key>``): ``total``, ``grow``, ``fm``, ``w2``,
@@ -79,6 +84,7 @@ class StopAwareGrowLoss(nn.Module):
         beta_w2: float = 1.0,
         lambda_stop: float = 1.0,
         lambda_grow: float = 1.0,
+        neg_weight_cap: float | None = None,
         time_samples: int = 4,
         cfg_strength: float = 0.0,
         dt: float = 0.0,
@@ -97,6 +103,15 @@ class StopAwareGrowLoss(nn.Module):
         self.beta_w2 = float(beta_w2)
         self.lambda_stop = float(lambda_stop)
         self.lambda_grow = float(lambda_grow)
+        self.neg_weight_cap = None if neg_weight_cap is None else float(neg_weight_cap)
+        if self.neg_weight_cap is not None:
+            if self.neg_weight_cap < 0:
+                raise ValueError("neg_weight_cap must be >= 0")
+            if self.beta_w2 > 0 and self.lambda_grow * self.neg_weight_cap >= self.beta_w2:
+                raise ValueError(
+                    "lambda_grow * neg_weight_cap must be < beta_w2 (otherwise the loss has no "
+                    "lower bound on negatively weighted candidates)"
+                )
         self.time_samples = int(time_samples)
         self.cfg_strength = float(cfg_strength)
         self.dt = float(dt)
@@ -245,6 +260,8 @@ class StopAwareGrowLoss(nn.Module):
             rewards, hyps, times = self.score(inner, prompts, cands)
         adv = group_advantages(rewards, [c.prompt for c in cands], self.reward_cfg)
         w = torch.tensor(adv.w, dtype=torch.float32, device=device)
+        if self.neg_weight_cap is not None:
+            w = w.clamp(min=-self.neg_weight_cap)
 
         packed = pack_candidates(
             prompts, [c.prompt for c in cands], [c.latents for c in cands], device

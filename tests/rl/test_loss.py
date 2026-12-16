@@ -164,3 +164,36 @@ def test_load_init_weights(tmp_path: Path) -> None:
     torch.save({"model": partial}, tmp_path / "partial.pt")
     with pytest.raises(KeyError, match="audio_diffusion_head"):
         load_init_weights(dst, tmp_path / "partial.pt")
+
+
+def test_neg_weight_cap_must_stay_below_beta() -> None:
+    ref = build_fake_policy(seed=1)
+    with pytest.raises(ValueError, match="neg_weight_cap"):
+        _loss(ref, beta_w2=1.0, neg_weight_cap=1.0)
+    with pytest.raises(ValueError, match="neg_weight_cap"):
+        _loss(ref, beta_w2=1.0, lambda_grow=2.0, neg_weight_cap=0.5)
+    with pytest.raises(ValueError, match="neg_weight_cap"):
+        _loss(ref, neg_weight_cap=-0.1)
+    _loss(ref, beta_w2=1.0, neg_weight_cap=0.5)
+
+
+def test_neg_weight_cap_clips_only_negative_weights(monkeypatch: pytest.MonkeyPatch) -> None:
+    """w = (+3, -3) -> (+3, -0.5): grow = mean(3 * FM_0 - 0.5 * FM_1)."""
+    torch.manual_seed(0)
+    policy, ref = build_fake_policy(seed=0), build_fake_policy(seed=1)
+
+    def fixed(rewards: Any, group_ids: Any, cfg: Any) -> Advantages:
+        w = np.asarray([3.0, -3.0] * (len(rewards) // 2))
+        return Advantages(w=w, z_cer=w, z_sim=w, z_end=w, zero_var_groups=0)
+
+    monkeypatch.setattr(loss_mod, "group_advantages", fixed)
+    batch = {"prompts": [make_prompt(policy, seed=3, max_frames=6)]}
+    kw = {"rollout": {"group_size": 2, "stop_threshold": 1.1}, "lambda_stop": 0.0}
+    torch.manual_seed(1)
+    capped = _loss(ref, neg_weight_cap=0.5, **kw)(policy, batch)
+    torch.manual_seed(1)
+    plain = _loss(ref, **kw)(policy, batch)
+    # same rollout and noise -> same FM rows; only the negative weight differs
+    assert float(capped["fm"]) == pytest.approx(float(plain["fm"]), rel=1e-5)
+    assert float(capped["grow"]) > float(plain["grow"])
+    assert float(capped["adv_abs"]) == pytest.approx(float(plain["adv_abs"]))

@@ -159,7 +159,7 @@ def setup_script(
     lines += ['mkdir -p "$DIR" "$DIR/logs/vast"', 'cd "$DIR"']
     if install_deps:
         lines += [
-            "if [ -f pyproject.toml ]; then uv sync",
+            "if [ -f pyproject.toml ]; then uv sync --extra train --extra eval",
             "elif [ -f requirements.txt ]; then [ -d .venv ] || uv venv -q --system-site-packages .venv; uv pip install -q -p .venv/bin/python -r requirements.txt",
             "else [ -d .venv ] || uv venv -q --system-site-packages .venv; fi",
         ]
@@ -403,3 +403,88 @@ def rsync_pull_argv(
         argv.append("-n")
     argv += [f"{t.login}:{remote_dir}/{rel}", f"{dest}/"]
     return argv
+
+
+# ---- relay (インスタンス間を Mac 経由で流す) と exec ----
+
+_SAFE_ANY_PATH = re.compile(r"^/?[A-Za-z0-9_./-]+$")
+
+
+def check_path(p: str) -> str:
+    """絶対パスも許す版の check_rel_path (英数字と _ . / - のみ、.. 不可)。末尾の / は除く。"""
+    if not p or not _SAFE_ANY_PATH.match(p) or ".." in p.split("/"):
+        raise ValueError(f"パスは英数字と _ . / - のみ (.. 不可): {p!r}")
+    return p.rstrip("/") or "/"
+
+
+def split_parent(path: str) -> tuple[str, str]:
+    """`/a/b/c` -> (`/a/b`, `c`)。送り側は parent に cd して base を tar に入れる。"""
+    path = check_path(path)
+    parent, _, base = path.rpartition("/")
+    if not base or base == ".":
+        raise ValueError(f"送るパスの末尾が名前ではありません: {path!r}")
+    return (parent or ("/" if path.startswith("/") else ".")), base
+
+
+def relay_src_remote_cmd(path: str, excludes: list[str], marker: str, gzip: bool) -> str:
+    """送り側 (リモート): <path> の basename を tar にして標準出力へ。直前に目印の行を出す。"""
+    check_name(marker)
+    parent, base = split_parent(path)
+    q = shlex.quote
+    ex = "".join(f" {q('--exclude=' + e)}" for e in excludes)
+    flag = "-czf" if gzip else "-cf"
+    return (
+        f"cd {q(parent)} && test -e {q(base)} || "
+        f"{{ echo {q('no such path: ' + path)} >&2; exit 3; }}; "
+        f"printf '%s\\n' {marker}; exec tar {flag} -{ex} {q(base)}"
+    )
+
+
+def relay_dst_remote_cmd(dst_dir: str, gzip: bool) -> str:
+    """受け側 (リモート): 標準入力の tar を <dst_dir> に展開 (所有者は持ち込まない)。"""
+    d = shlex.quote(check_path(dst_dir))
+    flag = "-xzf" if gzip else "-xf"
+    return f"mkdir -p {d} && tar {flag} - --no-same-owner -C {d}"
+
+
+def relay_src_local_argv(path: Path, excludes: list[str], gzip: bool) -> list[str]:
+    """送り側 (手元): macOS の拡張属性と ._ ファイルを入れずに tar を標準出力へ。"""
+    argv = ["env", "COPYFILE_DISABLE=1", "tar", "-czf" if gzip else "-cf", "-", "--no-xattrs"]
+    argv += [f"--exclude={e}" for e in excludes]
+    return [*argv, "-C", str(path.parent), path.name]
+
+
+def relay_dst_local_argv(dst_dir: Path, gzip: bool) -> list[str]:
+    return ["tar", "-xzf" if gzip else "-xf", "-", "-C", str(dst_dir)]
+
+
+def path_size_script(path: str) -> str:
+    """relay --dry-run 用: 絶対パスの大きさとファイル数を出す。"""
+    path = check_path(path)
+    q = shlex.quote
+    return (
+        f'if [ -e {q(path)} ]; then echo "{path}: $(du -sh {q(path)} | cut -f1), '
+        f'$(find {q(path)} -type f | wc -l) files"; else echo {q(path + ": (なし)")}; exit 3; fi\n'
+    )
+
+
+def exec_script(remote_dir: str, command: str) -> str:
+    """tmux を使わず同期で実行するスクリプト (環境は run_script と同じ)。"""
+    if contains_secret(command):
+        raise ValueError(
+            "コマンドに秘密情報らしき文字列があります。トークンは Vast の環境変数で渡してください"
+        )
+    q = shlex.quote
+    return (
+        "\n".join(
+            [
+                f"cd {q(remote_dir)} || exit 1",
+                'export PATH="$HOME/.local/bin:$PATH"',
+                "[ -f /root/.hojo/env ] && . /root/.hojo/env",
+                "[ -f /root/.hojo/secrets.env ] && . /root/.hojo/secrets.env",
+                "[ -f .venv/bin/activate ] && . .venv/bin/activate",
+                command,
+            ]
+        )
+        + "\n"
+    )

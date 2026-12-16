@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import random
 
@@ -313,3 +314,48 @@ def test_shape_and_key_validation() -> None:
         deduplicate([_rec("a:1"), _rec("a:1", "x")], np.stack([_unit(rng)] * 2))
     with pytest.raises(ValueError):
         DedupConfig(max_per_text=0)
+
+
+# ---------------------------------------------------------------- cross-transcript matching
+
+
+def test_near_text_fields_match_asr_text_and_reading_across_sources() -> None:
+    from hojo_jp.data.pipeline.dedup import match_keys, normalize_reading
+
+    rng = np.random.default_rng(5)
+    voice = _unit(rng)
+    script = dataclasses.replace(
+        _rec("gol:1", "今日は、世界！", speaker="gol/a", duration=2.0), asr_text="こんにちは世界"
+    )
+    transcript = dataclasses.replace(
+        _rec("moe:1", "こんにちは世界", speaker="moe/x", duration=2.02, quality=1.0)
+    )
+    by_reading = dataclasses.replace(
+        _rec("cv:1", "全然違う表記", speaker="cv/y", duration=2.01), reading="コンニチハセカイ"
+    )
+    other = dataclasses.replace(
+        _rec("jvs:1", "別の文", speaker="jvs/z", duration=2.0), reading="こんにちはせかい"
+    )
+    emb = np.stack(
+        [voice, _near(voice, rng, 0.01), _near(voice, rng, 0.01), _near(voice, rng, 0.01)]
+    )
+    records = [script, transcript, by_reading, other]
+
+    plain = deduplicate(records, emb)  # default: original text only
+    assert plain.dropped == {}
+
+    result = deduplicate(records, emb, config=DedupConfig(near_text_fields=["text", "asr_text"]))
+    assert result.dropped == {"gol:1": (DROP_AUDIO_NEAR, "moe:1")}  # moe has the quality
+    assert result.stats["cross_source"] == 1
+
+    full = deduplicate(
+        records, emb, config=DedupConfig(near_text_fields=("text", "asr_text", "reading"))
+    )
+    assert set(full.dropped) == {"gol:1", "jvs:1"}  # readings match in either kana script
+    assert full.dropped["jvs:1"] == (DROP_AUDIO_NEAR, "cv:1")
+    assert normalize_reading("コンニチハ、セカイ") == "こんにちはせかい"
+    assert match_keys(script, ("text", "asr_text")) == {"t\x00今日は世界", "t\x00こんにちは世界"}
+    with pytest.raises(ValueError):
+        DedupConfig(near_text_fields=("speaker",))
+    with pytest.raises(ValueError):
+        DedupConfig(near_text_fields=())

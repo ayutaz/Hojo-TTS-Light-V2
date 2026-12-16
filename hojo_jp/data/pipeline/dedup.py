@@ -14,6 +14,9 @@ Three passes, in this order (each pass only sees the survivors of the previous o
    or a few ms of trimming (typically the same game shipped in two datasets, so the two
    copies usually have *different* ``source`` and ``speaker_key``). See
    :func:`find_near_duplicate_pairs` for the criterion and why ECAPA alone is not enough.
+   When the two copies carry different transcripts (gol: the game script, moe: an
+   anime-whisper transcript), ``near_text_fields`` lets the text match go through the ASR
+   text and the reading as well (``("text", "asr_text", "reading")``).
 3. ``text_cap`` (off by default): at most ``max_per_text`` utterances per normalized text.
    By default every utterance is kept; utterances that share a normalized text form a
    "text group" that the split stage keeps on one side of the train/eval border.
@@ -42,6 +45,8 @@ __all__ = [
     "UtteranceRecord",
     "deduplicate",
     "find_near_duplicate_pairs",
+    "match_keys",
+    "normalize_reading",
     "normalize_text",
     "priority_order",
     "text_groups",
@@ -76,6 +81,8 @@ class UtteranceRecord:
     quality: float | None = None
     """Optional quality score (higher is better, e.g. a MOS prediction). Used only to
     choose which copy of a duplicate survives."""
+    asr_text: str | None = None
+    """ASR transcript of the stored audio (pipeline ``asr`` stage), if any."""
 
 
 # ---------------------------------------------------------------- text normalization
@@ -95,6 +102,42 @@ def normalize_text(text: str) -> str:
     """
     folded = unicodedata.normalize("NFKC", text).casefold()
     return "".join(ch for ch in folded if unicodedata.category(ch)[0] not in "PSZC")
+
+
+_KATA_TO_HIRA = {code: code - 0x60 for code in range(0x30A1, 0x30F7)}
+
+
+def normalize_reading(reading: str) -> str:
+    """:func:`normalize_text` plus katakana -> hiragana (readings come in either script)."""
+    return normalize_text(reading).translate(_KATA_TO_HIRA)
+
+
+NEAR_TEXT_FIELDS = ("text", "asr_text", "reading")
+
+
+def match_keys(record: UtteranceRecord, fields: Sequence[str] = ("text",)) -> set[str]:
+    """Bucket keys used to find near-duplicate candidates of ``record``.
+
+    ``text`` and ``asr_text`` share one namespace (so a script line of one copy matches the
+    ASR transcript of the other); ``reading`` has its own (kana, :func:`normalize_reading`).
+    Empty keys are left out.
+    """
+    keys: set[str] = set()
+    for name in fields:
+        if name not in NEAR_TEXT_FIELDS:
+            raise ValueError(f"unknown near_text_fields entry {name!r} (use {NEAR_TEXT_FIELDS})")
+        value = getattr(record, name)
+        if not value:
+            continue
+        if name == "reading":
+            norm = normalize_reading(value)
+            if norm:
+                keys.add("r\x00" + norm)
+        else:
+            norm = normalize_text(value)
+            if norm:
+                keys.add("t\x00" + norm)
+    return keys
 
 
 def text_groups(records: Sequence[UtteranceRecord], *, min_size: int = 2) -> dict[str, list[str]]:
@@ -183,8 +226,18 @@ class DedupConfig:
     near_min_text_chars: int = 1
     max_per_text: int | None = None
     """``None`` keeps every utterance of a text (they form a text group for the split)."""
+    near_text_fields: tuple[str, ...] = ("text",)
+    """Which texts may match for ``audio_near`` (any shared key is enough; see
+    :func:`match_keys`). ``("text", "asr_text", "reading")`` catches copies whose
+    transcripts come from different sources (gol script vs. moe ASR)."""
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "near_text_fields", tuple(self.near_text_fields))
+        if not self.near_text_fields:
+            raise ValueError("near_text_fields must not be empty")
+        for name in self.near_text_fields:
+            if name not in NEAR_TEXT_FIELDS:
+                raise ValueError(f"near_text_fields: unknown field {name!r}")
         if self.max_per_text is not None and self.max_per_text < 1:
             raise ValueError("max_per_text must be >= 1 or None")
         if self.near_max_duration_diff_sec < 0 or not 0 <= self.near_max_duration_diff_ratio < 1:
@@ -229,8 +282,9 @@ def find_near_duplicate_pairs(
     not "same clip" (two different lines of one character easily reach 0.9). A copy of one
     clip must also say the same thing and last about as long, so the pair must
 
-    * have the same normalized text (exact bucket key; differently transcribed copies are
-      missed on purpose, which is the safe direction),
+    * share a normalized text key (exact bucket key, :func:`match_keys` over
+      ``config.near_text_fields``; differently transcribed copies are missed unless the ASR
+      text or the reading also matches, which is the safe direction),
     * differ in duration by at most ``max(abs_tol, ratio * longer)``,
     * have speaker cosine ``>= near_min_speaker_cos`` (0.95, above typical same-speaker
       different-take values), and
@@ -247,14 +301,16 @@ def find_near_duplicate_pairs(
     """
     pool = range(len(records)) if candidates is None else candidates
     buckets: dict[str, list[int]] = defaultdict(list)
+    min_chars = max(1, config.near_min_text_chars)
     for index in pool:
-        norm = normalize_text(records[index].text)
-        if len(norm) >= max(1, config.near_min_text_chars):
-            buckets[norm].append(index)
+        for key in match_keys(records[index], config.near_text_fields):
+            if len(key) - 2 >= min_chars:
+                buckets[key].append(index)
 
     abs_tol = config.near_max_duration_diff_sec
     ratio = config.near_max_duration_diff_ratio
     pairs: list[tuple[int, int]] = []
+    seen: set[tuple[int, int]] = set()
     for members in buckets.values():
         if len(members) < 2:
             continue
@@ -279,7 +335,10 @@ def find_near_duplicate_pairs(
                 ok &= fp >= config.near_min_fingerprint_cos
             for other in others[ok].tolist():
                 a, b = members[pos], int(other)
-                pairs.append((a, b) if a < b else (b, a))
+                pair = (a, b) if a < b else (b, a)
+                if pair not in seen:  # one pair can share several keys
+                    seen.add(pair)
+                    pairs.append(pair)
     return pairs
 
 
@@ -369,6 +428,7 @@ def deduplicate(
     group_sizes = [sum(1 for i in m if alive[i]) for m in by_text.values()]
 
     keep = {records[i].key for i in range(n) if alive[i]}
+    source_of = {r.key: r.source for r in records}
     reasons = [reason for reason, _ in dropped.values()]
     stats = {
         "input": n,
@@ -377,6 +437,7 @@ def deduplicate(
         DROP_AUDIO_EXACT: reasons.count(DROP_AUDIO_EXACT),
         DROP_AUDIO_NEAR: reasons.count(DROP_AUDIO_NEAR),
         DROP_TEXT_CAP: reasons.count(DROP_TEXT_CAP),
+        "cross_source": sum(1 for k, (_, dup) in dropped.items() if source_of[k] != source_of[dup]),
         "text_groups": sum(1 for s in group_sizes if s >= 2),
         "utterances_in_text_groups": sum(s for s in group_sizes if s >= 2),
     }

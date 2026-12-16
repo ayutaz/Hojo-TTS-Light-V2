@@ -29,6 +29,8 @@ class Result:
     returncode: int
     stdout: str
     stderr: str
+    nbytes: int = 0
+    """stream で受け側へ渡したバイト数 (run では 0)。"""
 
 
 def fmt_argv(argv: list[str]) -> str:
@@ -157,8 +159,9 @@ class SubprocessRunner:
             raise CommandError(dst, 127, f"コマンドが見つかりません: {dst[0]}") from e
         assert p1.stdout is not None and p2.stdin is not None
         problem = ""
+        nbytes = 0
         try:
-            copy_stream(p1.stdout, p2.stdin, strip_until)
+            nbytes = copy_stream(p1.stdout, p2.stdin, strip_until)
         except ValueError as e:
             problem = str(e)
         except BrokenPipeError:
@@ -182,7 +185,7 @@ class SubprocessRunner:
         rc = next((r for r in (rc1, rc2) if r != 0), 0)
         if check and rc != 0:
             raise CommandError(src + ["|"] + dst, rc, problem)
-        return Result(rc, "", problem)
+        return Result(rc, "", problem, nbytes)
 
     def get_json(self, url: str, *, timeout: float = 30.0) -> object:
         if self.verbose:

@@ -42,15 +42,23 @@ from tools.vast.runner import CommandError, Runner, SubprocessRunner, fmt_argv
 from tools.vast.ssh import (
     Target,
     check_name,
+    check_path,
     clean_repo_url,
+    exec_script,
     hf_token_script,
     hushlogin_script,
     logs_script,
+    path_size_script,
     pull_size_script,
+    relay_dst_local_argv,
+    relay_dst_remote_cmd,
+    relay_src_local_argv,
+    relay_src_remote_cmd,
     rsync_pull_argv,
     rsync_push_argv,
     run_script,
     setup_script,
+    ssh_base,
     ssh_script_argv,
     status_script,
     tar_pull_argvs,
@@ -59,6 +67,8 @@ from tools.vast.ssh import (
 )
 from tools.vast.vastapi import VastCLI, VastError
 from tools.vast.watch import WatchState, check, format_views
+
+RELAY_TIMEOUT_SEC = 12 * 3600
 
 
 def out(msg: str = "") -> None:
@@ -512,6 +522,153 @@ def cmd_pull(ctx: Ctx, args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+# ---------------------------------------------------------------- relay / exec
+
+
+@dataclass(frozen=True)
+class Endpoint:
+    """relay の端点。instance_id が None なら手元 (Mac)。path は絶対パスに解決済み。"""
+
+    instance_id: int | None
+    path: str
+
+    @property
+    def label(self) -> str:
+        return f"{'local' if self.instance_id is None else self.instance_id}:{self.path}"
+
+
+def parse_endpoint(spec: str, remote_dir: str, cwd: Path | None = None) -> Endpoint:
+    """`<instance_id>:<path>` / `local:<path>`。相対パスはリモートなら remote_dir、手元なら cwd から。"""
+    head, sep, path = spec.partition(":")
+    if not sep or not path:
+        raise ValueError(f"端点は <instance_id>:<path> か local:<path>: {spec!r}")
+    path = check_path(path)
+    if head == "local":
+        p = Path(path) if path.startswith("/") else (cwd or Path.cwd()) / path
+        return Endpoint(None, str(p))
+    if not head.isdigit():
+        raise ValueError(f"インスタンス id は数字: {spec!r}")
+    full = path if path.startswith("/") else f"{remote_dir.rstrip('/')}/{path}"
+    return Endpoint(int(head), check_path(full))
+
+
+def _local_size(path: Path) -> tuple[int, int]:
+    if path.is_file():
+        return path.stat().st_size, 1
+    total = files = 0
+    for f in path.rglob("*"):
+        if f.is_file() and not f.is_symlink():
+            total += f.stat().st_size
+            files += 1
+    return total, files
+
+
+def cmd_relay(ctx: Ctx, args: argparse.Namespace) -> int:
+    rdir = _remote_dir(args)
+    src = parse_endpoint(args.src, rdir)
+    dst = parse_endpoint(args.dst, rdir)
+    if src.instance_id is None and dst.instance_id is None:
+        err("local -> local は扱いません (cp / tar を使ってください)")
+        return 2
+    targets: dict[int, Target] = {}
+    for iid in {e.instance_id for e in (src, dst) if e.instance_id is not None}:
+        inst = require_managed(ctx.vast.show_instance(iid))
+        targets[iid] = target_from_instance(inst, prefer_direct=not args.proxy)
+    for ex in args.exclude:
+        if not ex or "\0" in ex or "\n" in ex:
+            raise ValueError(f"--exclude が不正: {ex!r}")
+    out(f"relay {src.label} -> {dst.label}/ ({'gzip' if args.gzip else '無圧縮'})")
+    if args.dry_run:
+        if src.instance_id is None:
+            p = Path(src.path)
+            if not p.exists():
+                err(f"送るパスがありません: {p}")
+                return 1
+            n, files = _local_size(p)
+            out(f"{src.path}: {_human(n)}, {files} files")
+        else:
+            size = _ssh_script(
+                ctx, targets[src.instance_id], path_size_script(src.path), check=False
+            )
+            out(size.strip())
+        out("dry-run: 送っていません")
+        return 0
+
+    marker: str | None = None
+    if src.instance_id is None:
+        p = Path(src.path)
+        if not p.exists():
+            err(f"送るパスがありません: {p}")
+            return 1
+        src_argv = relay_src_local_argv(p, args.exclude, args.gzip)
+    else:
+        marker = f"HOJO_TAR_{_rand.token_hex(8)}"
+        t = targets[src.instance_id]
+        src_argv = [
+            *ssh_base(t, ctx.known_hosts, ctx.settings.ssh_key),
+            t.login,
+            relay_src_remote_cmd(src.path, args.exclude, marker, args.gzip),
+        ]
+    if dst.instance_id is None:
+        Path(dst.path).mkdir(parents=True, exist_ok=True)
+        dst_argv = relay_dst_local_argv(Path(dst.path), args.gzip)
+    else:
+        t = targets[dst.instance_id]
+        dst_argv = [
+            *ssh_base(t, ctx.known_hosts, ctx.settings.ssh_key),
+            t.login,
+            relay_dst_remote_cmd(dst.path, args.gzip),
+        ]
+    ctx.settings.state_dir.mkdir(parents=True, exist_ok=True)
+    t0 = time.monotonic()
+    res = ctx.runner.stream(
+        src_argv,
+        dst_argv,
+        strip_until=None if marker is None else marker.encode(),
+        timeout=RELAY_TIMEOUT_SEC,
+    )
+    sec = max(time.monotonic() - t0, 1e-9)
+    out(
+        f"送信しました: {_human(res.nbytes)} / {sec:.1f} 秒 "
+        f"({res.nbytes / sec / 1e6:.1f} MB/s, Mac 経由)"
+    )
+    ctx.ledger.append(
+        "relay",
+        src=src.path,
+        dst=dst.path,
+        src_instance=src.instance_id,
+        dst_instance=dst.instance_id,
+        bytes=res.nbytes,
+        seconds=round(sec, 1),
+    )
+    return 0
+
+
+def cmd_exec(ctx: Ctx, args: argparse.Namespace) -> int:
+    command = " ".join(args.command).strip()
+    if command.startswith("-- "):
+        command = command[3:]
+    elif command == "--":
+        command = ""
+    if not command:
+        err("実行するコマンドを `--` の後に指定してください")
+        return 2
+    script = exec_script(_remote_dir(args), command)
+    _, t = _target(ctx, args)
+    ctx.settings.state_dir.mkdir(parents=True, exist_ok=True)
+    res = ctx.runner.run(
+        ssh_script_argv(t, ctx.known_hosts, ctx.settings.ssh_key),
+        input_text=script,
+        timeout=args.timeout,
+        check=False,
+    )
+    if res.stdout:
+        print(redact(res.stdout), end="" if res.stdout.endswith("\n") else "\n")
+    if res.stderr:
+        print(redact(res.stderr), end="" if res.stderr.endswith("\n") else "\n", file=sys.stderr)
+    return int(res.returncode)
+
+
 def _final_snapshot(ctx: Ctx, inst: dict[str, Any]) -> None:
     known = _known_map(ctx)
     recs = snapshot_records([inst], known, ctx.now())
@@ -897,6 +1054,30 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sp.set_defaults(func=cmd_pull)
 
+    sp = sub.add_parser(
+        "relay",
+        help="インスタンス間 (または手元との間) で Mac を経由して tar を流す (ディスクに貯めない)",
+        description=(
+            "SRC の basename を DST ディレクトリの中に置く。SRC/DST は <instance_id>:<path> か "
+            "local:<path>。相対パスはリモートなら --remote-dir、手元なら cwd から"
+        ),
+    )
+    sp.add_argument("src")
+    sp.add_argument("dst")
+    sp.add_argument("--exclude", action="append", default=[], help="tar の除外パターン (複数可)")
+    sp.add_argument("--gzip", action="store_true", help="gzip で圧縮して流す (既定は無圧縮)")
+    sp.add_argument("--dry-run", action="store_true", help="送り側の大きさとファイル数を出すだけ")
+    sp.add_argument("--remote-dir", default=config.DEFAULT_REMOTE_DIR)
+    sp.add_argument(
+        "--proxy", action="store_true", help="direct 接続ではなく Vast の SSH プロキシを使う"
+    )
+    sp.set_defaults(func=cmd_relay)
+
+    sp = inst_cmd("exec", "tmux を使わず同期でコマンドを実行し、終了コードを返す (短い処理用)")
+    sp.add_argument("--timeout", type=float, default=3600.0, help="秒 (既定 3600)")
+    sp.add_argument("command", nargs=argparse.REMAINDER, help="-- の後に実行するコマンド")
+    sp.set_defaults(func=cmd_exec)
+
     for name, fn, h in (
         ("stop", cmd_stop, "停止 (確認つき。ストレージ料金は続く)"),
         ("destroy", cmd_destroy, "破棄 (確認つき。データ消失)"),
@@ -963,4 +1144,4 @@ def main(argv: list[str] | None = None, ctx: Ctx | None = None) -> int:
         return 130
 
 
-__all__ = ["main", "build_parser", "Ctx", "fmt_argv"]
+__all__ = ["main", "build_parser", "Ctx", "Endpoint", "fmt_argv", "parse_endpoint"]

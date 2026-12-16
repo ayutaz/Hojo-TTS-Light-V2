@@ -41,7 +41,7 @@ from __future__ import annotations
 import hashlib
 import math
 from collections import defaultdict
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -70,6 +70,7 @@ __all__ = [
     "build_speaker_profiles",
     "check_leakage",
     "cluster_speakers",
+    "merge_split_groups",
     "split_group_of",
 ]
 
@@ -434,6 +435,43 @@ def split_group_of(groups: Mapping[str, str] | SpeakerClusters, speaker_key: str
     return group if group else SPLIT_GROUP_PREFIX + speaker_key
 
 
+def merge_split_groups(
+    groups: Mapping[str, str] | SpeakerClusters, links: Iterable[Iterable[str]]
+) -> dict[str, str]:
+    """Coarsen split groups: every speaker key of one ``links`` entry ends in one group.
+
+    Used to make the split unit bigger than a voice, e.g. one gol game (all speakers of a
+    held-out game go to the same split, together with every voice linked to them). Keys
+    that appear only in ``links`` join as their own groups. Ids are recomputed as ``"sg:"``
+    + the smallest member key, so they stay independent of the input order.
+    """
+    mapping = groups.split_group if isinstance(groups, SpeakerClusters) else groups
+    materialised = [list(link) for link in links]
+    keys = sorted(set(mapping) | {k for link in materialised for k in link})
+    return _merge_groups(mapping, keys, materialised)
+
+
+def _merge_groups(
+    mapping: Mapping[str, str], keys: Sequence[str], links: Iterable[Iterable[str]]
+) -> dict[str, str]:
+    position = {k: i for i, k in enumerate(keys)}
+    uf = _UnionFind(len(keys))
+    first_of_group: dict[str, int] = {}
+    for key, group in mapping.items():
+        index = position[key]
+        uf.union(first_of_group.setdefault(group, index), index)
+    for link in links:
+        members = [position[k] for k in link if k in position]
+        for other in members[1:]:
+            uf.union(members[0], other)
+    out: dict[str, str] = {}
+    for members in uf.components():
+        label = SPLIT_GROUP_PREFIX + min(keys[i] for i in members)
+        for i in members:
+            out[keys[i]] = label
+    return dict(sorted(out.items()))
+
+
 # ================================================================ splitting
 
 
@@ -480,6 +518,7 @@ def assign_splits(
     text_leak_policy: str = "drop_train",
     text_priority: Sequence[str] | None = None,
     ensure_nonempty: bool = True,
+    pinned: Mapping[str, str] | None = None,
 ) -> SplitResult:
     """Assign records to splits by split group, then remove cross-split text duplicates.
 
@@ -498,6 +537,10 @@ def assign_splits(
     sit in two splits. The split that comes first in ``text_priority`` keeps the text and
     the others' utterances are excluded. Default priority: ``drop_train`` = test, other
     eval splits (by name), train (train loses); ``drop_eval`` = train first (eval loses).
+
+    ``pinned`` (``split_group -> split``) fixes groups before the hashed filling (for
+    example a whole held-out corpus to ``test``); their duration counts toward the eval
+    targets, so the hashed filling only tops the eval splits up.
     """
     if text_leak_policy not in TEXT_LEAK_POLICIES:
         raise ValueError(f"text_leak_policy must be one of {TEXT_LEAK_POLICIES}")
@@ -528,7 +571,16 @@ def assign_splits(
     position = {g: i for i, g in enumerate(ordering)}
     filled = dict.fromkeys(eval_splits, 0.0)
     group_split: dict[str, str] = {}
+    pins = {g: s for g, s in (pinned or {}).items() if g in group_duration}
+    for group, split in pins.items():
+        if split not in shares:
+            raise ValueError(f"pinned group {group!r}: unknown split {split!r}")
+        group_split[group] = split
+        if split in filled:
+            filled[split] += group_duration[group]
     for group in ordering:
+        if group in pins:
+            continue
         duration = group_duration[group]
         fits = [
             s for s in eval_splits if targets[s] > 0 and filled[s] + duration <= targets[s] + 1e-9
@@ -546,7 +598,7 @@ def assign_splits(
     for split in eval_splits:
         if shares[split] <= 0 or any(v == split for v in group_split.values()):
             continue
-        train_groups = [g for g in ordering if group_split[g] == train_split]
+        train_groups = [g for g in ordering if group_split[g] == train_split and g not in pins]
         if ensure_nonempty and len(train_groups) >= 2:
             moved = min(train_groups, key=lambda g: (group_duration[g], position[g]))
             group_split[moved] = split
@@ -583,6 +635,9 @@ def assign_splits(
     )
     stats["text_leak_policy"] = text_leak_policy
     stats["seed"] = int(seed)
+    stats["pinned_groups"] = {
+        split: sum(1 for v in pins.values() if v == split) for split in sorted(set(pins.values()))
+    }
     for split in shares:
         if shares[split] > 0 and stats["splits"][split]["utterances"] == 0 and records:
             message = f"{split} has no utterances after text-leak removal"

@@ -335,3 +335,41 @@ def test_check_leakage_detects_audio_hash_across_splits() -> None:
     report = check_leakage(recs, {"a:1": "train", "b:1": "test"}, {})
     assert report.audio_leaks_count == 1
     assert not report.ok
+
+
+# ---------------------------------------------------------------- split units and pins
+
+
+def test_merge_split_groups_unions_units_and_keeps_ids_order_free() -> None:
+    from hojo_jp.data.pipeline.split import merge_split_groups
+
+    groups = {"gol/g1/a": "sg:gol/g1/a", "gol/g1/b": "sg:gol/g1/b", "gol/g2/c": "sg:gol/g1/a"}
+    merged = merge_split_groups(groups, [["gol/g1/b", "gol/g1/a"], ["moe/x"]])
+    assert merged == {
+        "gol/g1/a": "sg:gol/g1/a",
+        "gol/g1/b": "sg:gol/g1/a",
+        "gol/g2/c": "sg:gol/g1/a",  # linked to a by voice, so it follows
+        "moe/x": "sg:moe/x",
+    }
+    assert merge_split_groups(groups, iter([["gol/g1/a", "gol/g1/b"]])) == {
+        k: v for k, v in merged.items() if k != "moe/x"
+    }
+
+
+def test_pinned_groups_are_fixed_and_count_toward_targets() -> None:
+    records = [
+        _rec(f"s{i}:{j}", f"s{i}/spk", f"text {i} {j}", duration=10.0)
+        for i in range(20)
+        for j in range(5)
+    ]
+    groups = {f"s{i}/spk": f"sg:s{i}/spk" for i in range(20)}
+    ratios = {"train": 0.8, "val": 0.1, "test": 0.1}
+    pinned = {"sg:s3/spk": "test", "sg:s4/spk": "train"}
+    result = assign_splits(records, groups, ratios, seed=0, pinned=pinned)
+    assert result.group_split["sg:s3/spk"] == "test"
+    assert result.group_split["sg:s4/spk"] == "train"
+    # the pinned group fills 50 s of the 100 s test target; hashing adds one more group
+    assert sum(1 for g, s in result.group_split.items() if s == "test") == 2
+    assert result.stats["pinned_groups"] == {"test": 1, "train": 1}
+    with pytest.raises(ValueError, match="unknown split"):
+        assign_splits(records, groups, ratios, pinned={"sg:s3/spk": "dev"})

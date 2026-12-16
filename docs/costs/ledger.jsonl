@@ -37,3 +37,32 @@
 {"bytes": 149717361, "dst": "/workspace/data/p2", "dst_instance": 66223651, "event": "relay", "seconds": 38.7, "src": "/workspace/data/p2/moe-h1", "src_instance": 66217727, "ts": "2026-12-16T14:11:37+00:00", "v": 1}
 {"dph_total": 0.5626349713484857, "elapsed_h": 1.152, "event": "cost", "exp_id": "p2ingest", "instance_id": 66217727, "source": "snapshot", "status": "running", "ts": "2026-12-16T14:12:05+00:00", "usd": 0.648, "v": 1}
 {"event": "destroy", "exp_id": "p2ingest", "instance_id": 66217727, "ts": "2026-12-16T14:12:07+00:00", "v": 1}
+{"bytes": 347231614, "dst": "/workspace/data/p2", "dst_instance": 66223651, "event": "relay", "seconds": 43.6, "src": "/workspace/data/p2/gol-m0", "src_instance": 66217713, "ts": "2026-12-16T15:03:16+00:00", "v": 1}
+{"bytes": 329190949, "dst": "/workspace/data/p2", "dst_instance": 66223651, "event": "relay", "seconds": 44.2, "src": "/workspace/data/p2/gol-m1", "src_instance": 66217715, "ts": "2026-12-16T15:04:07+00:00", "v": 1}
+{"bytes": 334849862, "dst": "/workspace/data/p2", "dst_instance": 66223651, "event": "relay", "seconds": 57.2, "src": "/workspace/data/p2/gol-m2", "src_instance": 66217726, "ts": "2026-12-16T15:05:10+00:00", "v": 1}
+{"bytes": 326612924, "dst": "/workspace/data/p2", "dst_instance": 66223651, "event": "relay", "seconds": 46.7, "src": "/workspace/data/p2/gol-m3", "src_instance": 66220756, "ts": "2026-12-16T15:06:03+00:00", "v": 1}
+{"bytes": 354259180, "dst": "/workspace/data/p2", "dst_instance": 66223651, "event": "relay", "seconds": 83.9, "src": "/workspace/data/p2/gol-m4", "src_instance": 66220757, "ts": "2026-12-16T15:07:35+00:00", "v": 1}
+{"bytes": 332894137, "dst": "/workspace/data/p2", "dst_instance": 66223651, "event": "relay", "seconds": 38.8, "src": "/workspace/data/p2/gol-m5", "src_instance": 66220758, "ts": "2026-12-16T15:08:20+00:00", "v": 1}
+{"bytes": 1037643136, "dst": "/workspace/data/p2", "dst_instance": 66223651, "event": "relay", "seconds": 206.9, "src": "/workspace/data/p2/ja_emilia_yodas_266h", "src_instance": 66217714, "ts": "2026-12-16T15:11:55+00:00", "v": 1}
+{"dph_total": 0.5633333333333334, "elapsed_h": 2.154, "event": "cost", "exp_id": "p2ingest", "instance_id": 66217714, "source": "snapshot", "status": "running", "ts": "2026-12-16T15:12:08+00:00", "usd": 1.2134, "v": 1}
+{"event": "destroy", "exp_id": "p2ingest", "instance_id": 66217714, "ts": "2026-12-16T15:12:09+00:00", "v": 1}
+{"dph_total": 0.6722222222222223, "elapsed_h": 2.155, "event": "cost", "exp_id": "p2ingest", "instance_id": 66217716, "source": "snapshot", "status": "running", "ts": "2026-12-16T15:12:10+00:00", "usd": 1.4483, "v": 1}
+{"event": "destroy", "exp_id": "p2ingest", "instance_id": 66217716, "ts": "2026-12-16T15:12:11+00:00", "v": 1}
+{"bytes": 178780259, "dst": "/workspace/data/p2", "dst_instance": 66223651, "event": "relay", "seconds": 26.2, "src": "/workspace/data/p2/moe2-h2", "src_instance": 66217713, "ts": "2026-12-16T15:12:27+00:00", "v": 1}
+{"dph_total": 0.5888888888888889, "elapsed_h": 2.16, "event": "cost", "exp_id": "p2ingest", "instance_id": 66217713, "source": "snapshot", "status": "running", "ts": "2026-12-16T15:12:30+00:00", "usd": 1.2721, "v": 1}
+{"event": "destroy", "exp_id": "p2ingest", "instance_id": 66217713, "ts": "2026-12-16T15:12:31+00:00", "v": 1}
+{"bytes": 131144398, "dst": "/workspace/data/p2", "dst_instance": 66223651, "event": "relay", "seconds": 23.0, "src": "/workspace/data/p2/moe2-h3", "src_instance": 66217715, "ts": "2026-12-16T15:12:56+00:00", "v": 1}
+{"dph_total": 0.7655555555555555, "elapsed_h": 2.168, "event": "cost", "exp_id": "p2ingest", "instance_id": 66217715, "source": "snapshot", "status": "running", "ts": "2026-12-16T15:12:59+00:00", "usd": 1.6599, "v": 1}
+{"event": "destroy", "exp_id": "p2ingest", "instance_id": 66217715, "ts": "2026-12-16T15:13:01+00:00", "v": 1}
+{"bytes": 146229872, "dst": "/workspace/data/p2", "dst_instance": 66223651, "event": "relay", "seconds": 27.9, "src": "/workspace/data/p2/moe2-h4", "src_instance": 66217726, "ts": "2026-12-16T15:13:29+00:00", "v": 1}
+{"dph_total": 0.5533333333333333, "elapsed_h": 2.176, "event": "cost", "exp_id": "p2ingest", "instance_id": 66217726, "source": "snapshot", "status": "running", "ts": "2026-12-16T15:13:33+00:00", "usd": 1.204, "v": 1}
+{"event": "destroy", "exp_id": "p2ingest", "instance_id": 66217726, "ts": "2026-12-16T15:13:34+00:00", "v": 1}
+{"bytes": 158495123, "dst": "/workspace/data/p2", "dst_instance": 66223651, "event": "relay", "seconds": 32.3, "src": "/workspace/data/p2/moe2-h5", "src_instance": 66220756, "ts": "2026-12-16T15:14:08+00:00", "v": 1}
+{"dph_total": 0.6888888888888888, "elapsed_h": 1.852, "event": "cost", "exp_id": "p2ingest", "instance_id": 66220756, "source": "snapshot", "status": "running", "ts": "2026-12-16T15:14:11+00:00", "usd": 1.2759, "v": 1}
+{"event": "destroy", "exp_id": "p2ingest", "instance_id": 66220756, "ts": "2026-12-16T15:14:12+00:00", "v": 1}
+{"bytes": 135615895, "dst": "/workspace/data/p2", "dst_instance": 66223651, "event": "relay", "seconds": 43.8, "src": "/workspace/data/p2/moe2-h6", "src_instance": 66220757, "ts": "2026-12-16T15:15:00+00:00", "v": 1}
+{"dph_total": 0.8377777777777778, "elapsed_h": 1.867, "event": "cost", "exp_id": "p2ingest", "instance_id": 66220757, "source": "snapshot", "status": "running", "ts": "2026-12-16T15:15:03+00:00", "usd": 1.5637, "v": 1}
+{"event": "destroy", "exp_id": "p2ingest", "instance_id": 66220757, "ts": "2026-12-16T15:15:04+00:00", "v": 1}
+{"bytes": 132293244, "dst": "/workspace/data/p2", "dst_instance": 66223651, "event": "relay", "seconds": 16.3, "src": "/workspace/data/p2/moe2-h7", "src_instance": 66220758, "ts": "2026-12-16T15:15:22+00:00", "v": 1}
+{"dph_total": 0.75, "elapsed_h": 1.874, "event": "cost", "exp_id": "p2ingest", "instance_id": 66220758, "source": "snapshot", "status": "running", "ts": "2026-12-16T15:15:29+00:00", "usd": 1.4054, "v": 1}
+{"event": "destroy", "exp_id": "p2ingest", "instance_id": 66220758, "ts": "2026-12-16T15:15:31+00:00", "v": 1}

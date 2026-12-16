@@ -8,7 +8,8 @@ Output layout (``out_dir``)::
     speaker/meta.json               CuteTTS-jp ``shard-v1`` store of ECAPA [1, 256] (float16)
     speaker/shard-00000.bin|.idx
     manifest/shard-00000.jsonl      accepted utterances (CuteTTS-jp ``Utterance`` fields + extras)
-    text/shard-00000.jsonl          reading and Mecari analysis JSON, keyed by utterance_id
+    text/shard-00000.jsonl          reading and Mecari analysis JSON (ja), or text_rendered +
+                                    frontend_id (en / zh), keyed by utterance_id
     records/shard-00000.jsonl       every input with its decisions (accepted or not)
     shards/shard-00000.done.json    completion marker + per-shard statistics
 
@@ -332,6 +333,9 @@ class DatasetWriter:
                 row[opt] = item.meta[opt]
         if item.reading is not None:
             row["reading"] = item.reading
+        if item.text_rendered is not None:  # en / zh: no Mecari; used as is by training
+            row["text_rendered"] = item.text_rendered
+            row["frontend_id"] = item.frontend_id
         row.update(
             {
                 "text_source": item.text_source,
@@ -421,6 +425,18 @@ class DatasetWriter:
                             "text_raw": item.text,
                             "reading": item.reading,
                             "analysis": item.text_analysis,
+                        }
+                    )
+                )
+            elif item.text_rendered is not None:
+                text_lines.append(
+                    _dumps(
+                        {
+                            "utterance_id": uid,
+                            "text_raw": item.text,
+                            "language": str(item.meta.get("language", "")),
+                            "text_rendered": item.text_rendered,
+                            "frontend_id": item.frontend_id,
                         }
                     )
                 )

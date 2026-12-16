@@ -32,6 +32,18 @@ of them and draws the remainder without replacement; a source drawn less often g
 random subset without replacement. The draw is a pure function of (seed, epoch), and the
 length-bucketed sampler orders that multiset as before, so resume and rank sharding are
 unchanged. Without ``source_weights`` the behaviour is exactly the unmixed one.
+
+``source_weight_unit``: ``utterances`` (default; the weight is the share of drawn
+utterances) or ``hours`` (the weight is the share of drawn *audio*: each source's draw
+count is divided by its mean length, so a source of short clips is not under-represented
+in time). Replay of English / Chinese (``docs/datasets/replay-en-zh.md``) mixes by
+language: ``source_key: language`` and ``source_weights: {ja: 0.85, en: 0.075, zh: 0.075}``
+with ``source_weight_unit: hours``.
+
+Languages: Japanese rows are rendered from their Mecari ``analysis``; English / Chinese
+rows (``language`` not ``ja``) carry ``text_rendered`` + ``frontend_id``
+(``upstream-raw-<lang>-r1``, the raw text as the upstream inference tokenizes it) and use
+them even if an ``analysis`` slipped in. The frontend ids are checked per language.
 """
 
 from __future__ import annotations
@@ -204,6 +216,9 @@ def load_pipeline_rows(data_dir: Path) -> list[dict[str, Any]]:
                 row["analysis"] = t["analysis"]
             if t.get("reading") is not None:
                 row.setdefault("reading", t["reading"])
+            if t.get("text_rendered") is not None and t.get("frontend_id"):
+                row.setdefault("text_rendered", t["text_rendered"])
+                row.setdefault("frontend_id", t["frontend_id"])
             a = assign.get(uid)
             if a is not None:
                 row["split"] = a.get("split")
@@ -244,8 +259,23 @@ class DatasetStats:
         return out
 
 
+def row_language(row: Mapping[str, Any]) -> str:
+    """``language`` of a manifest row, lower case (missing = ``ja``)."""
+    lang = row.get("language")
+    return str(lang).strip().lower() if lang else "ja"
+
+
 def render_row(row: Mapping[str, Any], style: str) -> tuple[str, str]:
-    """(text, frontend_id) from ``analysis`` (preferred) or ``text_rendered``."""
+    """(text, frontend_id) from ``analysis`` (preferred) or ``text_rendered``.
+
+    Non-Japanese rows (en / zh replay) use ``text_rendered`` first: they must never be
+    rendered through the Japanese frontend.
+    """
+    if row.get("text_rendered") is not None and row_language(row) != "ja":
+        fid = row.get("frontend_id")
+        if not fid:
+            raise KeyError("text_rendered without frontend_id")
+        return str(row["text_rendered"]), str(fid)
     if row.get("analysis") is not None:
         from hojo_jp.text import Analysis, render_tagged
 
@@ -308,6 +338,7 @@ class PrecomputedTtsDataset(Dataset[dict[str, Any]]):
         self.stats = DatasetStats()
 
         examples: list[Example] = []
+        fids_by_language: dict[str, Counter[str]] = defaultdict(Counter)
         for row in rows:
             self.stats.total += 1
             reason = self._exclusion(row, split, min_target_frames, max_target_frames)
@@ -323,6 +354,7 @@ class PrecomputedTtsDataset(Dataset[dict[str, Any]]):
                 self.stats.excluded[reason] += 1
                 continue
             uid = _uid(row)
+            fids_by_language[row_language(row)][fid] += 1
             cluster = row.get("voice_cluster_id") or row.get("speaker_id") or uid
             src = row.get(source_key)
             examples.append(
@@ -352,8 +384,9 @@ class PrecomputedTtsDataset(Dataset[dict[str, Any]]):
         self.stats.kept = len(examples)
         self.stats.frontend_ids.update(ex.frontend_id for ex in examples)
         self.stats.sources.update(ex.source for ex in examples)
-        if len(self.stats.frontend_ids) > 1:
-            logger.warning("several frontend ids in one dataset: {}", self.stats.frontend_ids)
+        mixed = {k: dict(v) for k, v in fids_by_language.items() if len(v) > 1}
+        if mixed:
+            logger.warning("several frontend ids within one language: {}", mixed)
         logger.info("dataset: {}", self.stats.as_dict())
         if not examples:
             raise ValueError(f"dataset is empty after filtering: {self.stats.as_dict()}")
@@ -436,6 +469,7 @@ class PrecomputedTtsDataset(Dataset[dict[str, Any]]):
 # --------------------------------------------------------------------------- mixing
 
 FRAME_RATE_HZ = 12.5  # VAE latent frames per second
+WEIGHT_UNITS = ("utterances", "hours")
 
 
 class SourceMixer:
@@ -460,7 +494,12 @@ class SourceMixer:
         samples_per_epoch: int | None = None,
         seed: int = 0,
         frames: Sequence[int] | None = None,
+        unit: str = "utterances",
     ) -> None:
+        if unit not in WEIGHT_UNITS:
+            raise ValueError(f"source_weight_unit must be one of {WEIGHT_UNITS}, got {unit!r}")
+        if unit == "hours" and frames is None:
+            raise ValueError("source_weight_unit 'hours' needs the frames of every example")
         if not sources:
             raise ValueError("dataset is empty")
         if not weights:
@@ -493,17 +532,33 @@ class SourceMixer:
         self.names = present
         self.seed = int(seed)
         self.samples_per_epoch = n_total
+        self.unit = unit
         self.weights = {k: w[k] / total_w for k in present}
         self.members = {k: np.flatnonzero(src == k).astype(np.int64) for k in present}
-        # largest-remainder allocation of n_total over the normalised weights
-        exact = np.asarray([self.weights[k] * n_total for k in present])
+        self._frames = None if frames is None else np.asarray(frames, dtype=np.int64)
+        if self._frames is not None and self._frames.shape[0] != src.shape[0]:
+            raise ValueError(f"frames has {self._frames.shape[0]} entries for {src.shape[0]}")
+        # Draw shares: the weights themselves (utterances), or weights divided by the mean
+        # length (hours), so that draws x mean length follows the weights.
+        draw = dict(self.weights)
+        if unit == "hours":
+            assert self._frames is not None
+            mean = {k: float(self._frames[self.members[k]].mean()) for k in present}
+            bad_len = [k for k in present if self.weights[k] > 0 and mean[k] <= 0]
+            if bad_len:
+                raise ValueError(f"sources {bad_len} have no frames; cannot weight by hours")
+            raw = {k: (self.weights[k] / mean[k] if self.weights[k] > 0 else 0.0) for k in present}
+            norm = sum(raw.values())
+            draw = {k: raw[k] / norm for k in present}
+        self.draw_shares = draw
+        # largest-remainder allocation of n_total over the draw shares
+        exact = np.asarray([draw[k] * n_total for k in present])
         counts = np.floor(exact).astype(np.int64)
         rest = n_total - int(counts.sum())
         if rest > 0:
             order = np.argsort(-(exact - counts), kind="stable")
             counts[order[:rest]] += 1
         self.counts = {k: int(c) for k, c in zip(present, counts, strict=True)}
-        self._frames = None if frames is None else np.asarray(frames, dtype=np.int64)
 
     def indices(self, epoch: int) -> np.ndarray:
         """The epoch's dataset indices (sorted; the batch sampler shuffles them)."""
@@ -523,7 +578,17 @@ class SourceMixer:
 
     def summary(self) -> dict[str, Any]:
         """Per source: utterances, hours (when frames are known), weight, draws per epoch."""
-        out: dict[str, Any] = {"samples_per_epoch": self.samples_per_epoch, "sources": {}}
+        out: dict[str, Any] = {
+            "samples_per_epoch": self.samples_per_epoch,
+            "unit": self.unit,
+            "sources": {},
+        }
+        expected_frames: dict[str, float] = {}
+        if self._frames is not None:
+            for name in self.names:
+                pool = self.members[name]
+                expected_frames[name] = self.counts[name] * float(self._frames[pool].mean())
+        total_frames = sum(expected_frames.values()) or 1.0
         for name in self.names:
             pool = self.members[name]
             info: dict[str, Any] = {
@@ -535,6 +600,8 @@ class SourceMixer:
             }
             if self._frames is not None:
                 info["hours"] = round(float(self._frames[pool].sum()) / FRAME_RATE_HZ / 3600, 3)
+                info["hours_per_epoch"] = round(expected_frames[name] / FRAME_RATE_HZ / 3600, 3)
+                info["hours_share"] = round(expected_frames[name] / total_frames, 6)
             out["sources"][name] = info
         return out
 
@@ -669,6 +736,7 @@ def build_train_data(
     source_weights: Mapping[str, float] | None = None,
     source_key: str = "source",
     samples_per_epoch: int | None = None,
+    source_weight_unit: str = "utterances",
 ) -> TrainData:
     """Data factory for ``data.target`` (see the module docstring).
 
@@ -679,6 +747,7 @@ def build_train_data(
     ``source_weights``: ``{source: weight}`` over the values of ``row[source_key]``
     (normalised; every source in the data needs a weight, 0 drops it). ``null`` = no mixing.
     ``samples_per_epoch``: utterances drawn per epoch when mixing (default: kept utterances).
+    ``source_weight_unit``: ``utterances`` or ``hours`` (module doc).
     """
     from hojo_jp.train.model_builder import (
         HOJO_VAE_SHA256,
@@ -748,7 +817,13 @@ def build_train_data(
         source_key=source_key,
     )
     lengths = ds.lengths()
-    mixer = make_source_mixer(ds, source_weights, samples_per_epoch=samples_per_epoch, seed=seed)
+    mixer = make_source_mixer(
+        ds,
+        source_weights,
+        samples_per_epoch=samples_per_epoch,
+        seed=seed,
+        unit=source_weight_unit,
+    )
 
     def sampler_factory(batch_size: int, **kw: Any) -> LengthBucketBatchSampler:
         return LengthBucketBatchSampler(
@@ -768,6 +843,7 @@ def make_source_mixer(
     *,
     samples_per_epoch: int | None = None,
     seed: int = 0,
+    unit: str = "utterances",
 ) -> SourceMixer | None:
     """Log the per-source makeup and build the mixer (``None`` without ``source_weights``)."""
     report = source_mix_report(dataset)
@@ -783,6 +859,7 @@ def make_source_mixer(
         samples_per_epoch=samples_per_epoch,
         seed=seed,
         frames=[ex.frames for ex in dataset.examples],
+        unit=unit,
     )
     dataset.stats.mixing = mixer.summary()
     logger.info("source mixing: {}", dataset.stats.mixing)

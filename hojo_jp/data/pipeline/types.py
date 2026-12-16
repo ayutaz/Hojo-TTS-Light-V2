@@ -91,6 +91,11 @@ class Item:
     # Filled by later stages.
     text_analysis: dict[str, Any] | None = None
     reading: str | None = None
+    # Non-Japanese text (en / zh): the text as fed to the tokenizer and its frontend id
+    # (``hojo_jp.data.pipeline.lang``). Japanese keeps these ``None`` (rendered from
+    # ``text_analysis`` at training time).
+    text_rendered: str | None = None
+    frontend_id: str | None = None
     asr_text: str | None = None
     latent: np.ndarray | None = None  # [T, 64] float32 (VAE posterior mean, unscaled)
     speaker_embedding: np.ndarray | None = None  # [256] float32

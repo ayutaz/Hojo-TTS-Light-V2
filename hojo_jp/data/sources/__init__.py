@@ -10,6 +10,7 @@ from hojo_jp.data.sources.accounting import (
     ShardAccounting,
     ShardReport,
 )
+from hojo_jp.data.sources.aishell3 import Aishell3Source
 from hojo_jp.data.sources.base import SHARD_POSITION_KEY, RawUtterance, Source, SourceError
 from hojo_jp.data.sources.corpus_zip import JsutSource, JvsSource
 from hojo_jp.data.sources.cursor import CursorStore, iter_resumable
@@ -24,6 +25,7 @@ __all__ = [
     "PARQUET_PRESETS",
     "SHARD_POSITION_KEY",
     "AccountingOptions",
+    "Aishell3Source",
     "BytesFetcher",
     "CursorStore",
     "EmiliaSource",

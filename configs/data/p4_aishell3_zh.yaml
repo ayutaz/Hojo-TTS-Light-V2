@@ -1,0 +1,59 @@
+# Phase 4 replay（EXP-022）: AISHELL-3（OpenSLR SLR93、Apache 2.0）
+# 中国語（普通話）の読み上げ。218 話者・約 85 h・44.1 kHz・人手の書き起こし（句読点なし）。
+# docs/datasets/replay-en-zh.md。HF の公式は wav 1 本ずつ（約 8.8 万回の取得で 429 の恐れ）なので使わない。
+# 実行（ジョブが OpenSLR の tgz 19 GB を取って /workspace/data/corpora/aishell3 に展開する）:
+#   python -m tools.vast run --session p4-zh <id> -- env SOURCES="aishell3_zh emilia_yodas_zh" \
+#     bash scripts/vast_jobs/p4_ingest_replay.sh
+# 出力の manifest 行: dataset_id=aishell3、language=zh、text_rendered と frontend_id=upstream-raw-zh-r1。
+# - shard は話者（SSB0005 など）。公式の train と test の両方を学習に使う（評価は日本語のため）。
+name: p4-aishell3_zh
+output_dir: /workspace/data/p4/aishell3_zh
+preprocessing_version: hojo-jp-p4
+source:
+  kind: source
+  target: hojo_jp.data.sources.aishell3:Aishell3Source
+  kwargs:
+    root: /workspace/data/corpora/aishell3
+    splits: [train, test]
+    accounting: {max_missing_ratio: 0.05}
+shard_size: 500
+batch_size: 128
+stages:
+  resample: {target_sample_rate: 24000, quality: kaiser_best, device: auto}
+  trim: {method: silero, threshold: 0.5, margin_sec: 0.15, backend: auto, device: auto, batch_size: 128}
+  loudness: {target_lufs: -23.0, max_peak_dbfs: -1.0, device: auto}
+  length: {min_sec: 1.0, max_sec: 20.0}
+  text:
+    language: zh               # Mecari を通さない。text_rendered = 上流の推論と同じ生テキスト
+    analyzer: simple           # 日本語の行が来たときだけ使う（zh では呼ばれない）
+    max_seconds_per_char: 0.50 # 漢字 1 字 1 音節。普通は 0.17〜0.30 s/字
+    min_seconds_per_char: 0.08 # 12.5 字/秒より速いものは音声が途中で切れている
+  quality:
+    dnsmos_auto_download: true
+    dnsmos_device: auto
+    dnsmos_backend: auto
+    dnsmos_batch_size: 16
+    min_dnsmos_ovrl: 2.5   # 静かな部屋の朗読。JSUT・JVS と同じく緩め
+    min_wada_snr_db: 15.0
+    # 品質の判定（DNSMOS・SNR・クリップ・BGM・効果音・F0 の二峰性）は言語に依らない。
+    # 中国語は声調で F0 が動くので、multi_speaker_suspected の率を summary で見る。
+  asr:
+    language: zh               # 日本語の読み CER ではなく CER（句読点除く）。kotoba-whisper は使わない
+    backend: transformers_whisper
+    model_id: openai/whisper-large-v3-turbo
+    device: auto
+    dtype: auto
+    batch_size: 16
+    max_raw_cer: 0.2           # 人手の書き起こしとの CER。zh_to_simplified は使わない
+    # 書き起こしをそのまま使う場合は enabled: false（ASR を掛けない）
+  features:
+    device: auto
+    vae_dir: /workspace/ckpt/Hojo-TTS-Light-V2/cuda/audio_vae
+    speaker_dir: /workspace/ckpt/Hojo-TTS-Light-V2/cuda/speaker_encoder
+    batch_size: 32
+    max_batch_seconds: 60.0
+writer: {latent_dtype: float16, speaker_dtype: float16}
+runtime:
+  num_threads: auto
+  cuda_memory_fraction: null
+  progress_every: 500

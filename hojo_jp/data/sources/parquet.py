@@ -87,6 +87,23 @@ PRESETS: dict[str, ParquetSpec] = {
         text_source="asr",
         extra_meta={"speaker_label": "none"},
     ),
+    # mythicinfinity/libritts_r (CC BY 4.0, no gate, 24 kHz): English replay data
+    # (docs/datasets/replay-en-zh.md). Files: data/train.clean.100/train.clean.100-000NN-of-
+    # 00018.parquet (18 files, 9.24 GB, 53.8 h, 247 speakers; listed 2026-12-17). Columns
+    # from the dataset card (audio, text_normalized, text_original, speaker_id, path,
+    # chapter_id, id); not read from a footer yet, ParquetSource checks them on open.
+    # text_original keeps case and punctuation (what a user types at inference).
+    "libritts_r_clean100": ParquetSpec(
+        name="libritts_r",
+        repo_id="mythicinfinity/libritts_r",
+        shard_prefix="data/train.clean.100",
+        audio_column="audio",
+        text_columns=("text_original", "text_normalized"),
+        text_source="script",
+        speaker_column="speaker_id",
+        id_column="id",
+        extra_meta={"language": "en"},
+    ),
     # Thomcles/YodaLingua-Japanese (gated, not approved yet: columns from the card).
     "yodalingua_ja": ParquetSpec(
         name="yodalingua_ja",

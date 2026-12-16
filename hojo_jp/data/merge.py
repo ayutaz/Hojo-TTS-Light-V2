@@ -20,9 +20,17 @@ result as an ordinary pipeline output:
   ``orig_shard``, and ``shard`` (the new number).
 * ``text/*.jsonl``: only input text rows that carry a Mecari ``analysis`` (Linux outputs
   have none; ``export-text`` / ``split-text`` fill ``text/`` from a Mac, see
-  ``scripts/p2_mecari_roundtrip.sh``).
+  ``scripts/p2_mecari_roundtrip.sh``) or, for English / Chinese replay data, a
+  pre-rendered ``text_rendered`` (the manifest rows carry it too, so the training loader
+  does not depend on ``text/`` for them).
 * ``manifest.json`` (format ``hojo-jp-merged-v1``) lists the inputs, the shard map and
-  per-source totals.
+  per-source and per-language totals.
+
+Languages: manifest rows carry ``language`` (``ja`` / ``en`` / ``zh``; missing = ``ja``).
+``export-text`` exports only Japanese rows (Mecari must never see the en / zh replay
+texts), so ``split-text`` only writes the shards of Japanese inputs and the en / zh
+``text/`` files survive the round trip. ``check`` counts a row as usable when it has an
+``analysis`` (ja) or a ``text_rendered`` (en / zh).
 
 Then ``postprocess`` runs dedup (across sources: gol and moe hold copies of the same game
 lines), voice clustering and the split over the whole merged set (``splits/``).
@@ -337,6 +345,7 @@ def merge(
 
     shard_map: list[dict[str, Any]] = []
     by_source: dict[str, dict[str, Any]] = {}
+    by_language: dict[str, dict[str, Any]] = {}
     per_input: list[dict[str, Any]] = [
         {"path": str(inp.path), "source": inp.source, "shards": 0, "utterances": 0} for inp in items
     ]
@@ -370,6 +379,9 @@ def merge(
                 entry["utterances"] += 1
                 entry["hours"] += float(row.get("duration") or 0.0) / 3600.0
                 entry["speakers"].add(f"{row['dataset_id']}/{row['speaker_id']}")
+                lang = by_language.setdefault(_row_language(row), {"utterances": 0, "hours": 0.0})
+                lang["utterances"] += 1
+                lang["hours"] += float(row.get("duration") or 0.0) / 3600.0
                 yield _dumps(row)
 
         n_rows = _write_lines_atomic(out / "manifest" / f"{dst_name}.jsonl", rows())
@@ -380,7 +392,8 @@ def merge(
             text_lines = [
                 _dumps(r)
                 for r in _read_jsonl(text_src)
-                if r.get("utterance_id") in keep and r.get("analysis") is not None
+                if r.get("utterance_id") in keep
+                and (r.get("analysis") is not None or r.get("text_rendered") is not None)
             ]
         if text_lines:
             text_rows += _write_lines_atomic(out / "text" / f"{dst_name}.jsonl", text_lines)
@@ -423,6 +436,10 @@ def merge(
             }
             for k, v in sorted(by_source.items())
         },
+        "by_language": {
+            k: {"utterances": v["utterances"], "hours": round(v["hours"], 3)}
+            for k, v in sorted(by_language.items())
+        },
         "utterances": sum(p["utterances"] for p in per_input),
         "text_rows_with_analysis": text_rows,
         "duplicate_ids_skipped": len(duplicates),
@@ -440,13 +457,27 @@ def merge(
 # --------------------------------------------------------------------------- Mecari round trip
 
 
-def export_text(data_dir: str | Path, out_path: str | Path, *, only_kept: bool = False) -> int:
+def _row_language(row: dict[str, Any]) -> str:
+    lang = row.get("language")
+    return str(lang).strip().lower() if lang else "ja"
+
+
+def export_text(
+    data_dir: str | Path,
+    out_path: str | Path,
+    *,
+    only_kept: bool = False,
+    languages: Sequence[str] = ("ja",),
+) -> int:
     """Write ``{utterance_id, text_raw, [text_normalized], shard, source}`` per manifest row.
 
     The file is the input of ``python -m hojo_jp.text.batch jsonl`` (on a Mac) and the index
     of :func:`split_text`. ``only_kept`` skips rows excluded by ``splits/assignments.jsonl``.
+    Only rows whose ``language`` is in ``languages`` (default Japanese) and that carry no
+    ``text_rendered`` are exported: English / Chinese replay rows are never analysed.
     Returns the number of rows.
     """
+    wanted = {str(x).lower() for x in languages}
     root = Path(data_dir)
     excluded: set[str] = set()
     assign = root / "splits" / "assignments.jsonl"
@@ -461,6 +492,8 @@ def export_text(data_dir: str | Path, out_path: str | Path, *, only_kept: bool =
         for shard in _done_shards(root):
             for row in _read_jsonl(root / "manifest" / f"shard-{shard:05d}.jsonl"):
                 if row["utterance_id"] in excluded:
+                    continue
+                if _row_language(row) not in wanted or row.get("text_rendered") is not None:
                     continue
                 out = {"utterance_id": row["utterance_id"], "text_raw": row["text_raw"]}
                 if isinstance(row.get("text_normalized"), str):
@@ -533,6 +566,7 @@ def check(data_dir: str | Path) -> dict[str, Any]:
     analysed: set[str] = set()
     for p in (root / "text").glob("shard-*.jsonl"):
         analysed.update(r["utterance_id"] for r in _read_jsonl(p) if r.get("analysis"))
+    by_language: dict[str, Counter[str]] = {}
     assign_path = root / "splits" / "assignments.jsonl"
     assign = (
         {r["utterance_id"]: r for r in _read_jsonl(assign_path)} if assign_path.is_file() else {}
@@ -543,11 +577,15 @@ def check(data_dir: str | Path) -> dict[str, Any]:
         for row in _read_jsonl(root / "manifest" / f"shard-{shard:05d}.jsonl"):
             uid = row["utterance_id"]
             c = by_source.setdefault(str(row.get("source") or row.get("dataset_id")), Counter())
-            for counter in (c, total):
+            lc = by_language.setdefault(_row_language(row), Counter())
+            rendered = row.get("text_rendered") is not None and bool(row.get("frontend_id"))
+            has_text = uid in analysed or rendered
+            for counter in (c, total, lc):
                 counter["rows"] += 1
                 counter["latent"] += uid in latent_keys
                 counter["speaker"] += uid in speaker_keys
                 counter["analysis"] += uid in analysed
+                counter["text_rendered"] += rendered
                 a = assign.get(uid)
                 if a is None:
                     counter["split:none"] += 1
@@ -555,7 +593,7 @@ def check(data_dir: str | Path) -> dict[str, Any]:
                     counter[f"excluded:{a['excluded']}"] += 1
                 else:
                     counter[f"split:{a.get('split')}"] += 1
-                    if uid in analysed:
+                    if has_text:
                         counter[f"usable:{a.get('split')}"] += 1
     return {
         "data_dir": str(root),
@@ -563,6 +601,7 @@ def check(data_dir: str | Path) -> dict[str, Any]:
         "postprocessed": bool(assign),
         "total": dict(sorted(total.items())),
         "by_source": {k: dict(sorted(v.items())) for k, v in sorted(by_source.items())},
+        "by_language": {k: dict(sorted(v.items())) for k, v in sorted(by_language.items())},
     }
 
 

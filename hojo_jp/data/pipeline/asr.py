@@ -35,6 +35,21 @@ disagree. ``max_raw_cer = 0.30`` keeps the same ~2x ratio between raw and readin
 CuteTTS-jp observed (10.4% vs 5.59%). Both are starting points: tune them on the
 ``asr.cer_*`` distribution of real shards.
 
+Language (``config.language``, default ``ja``): the reading CER above is Japanese only.
+For ``en`` / ``zh`` (replay data, ``docs/datasets/replay-en-zh.md``) the stage never builds
+the Japanese analyzer and judges a light, language-appropriate agreement instead:
+``en`` = word error rate on lower-cased words without punctuation (``asr.wer``, basis
+``wer``), ``zh`` = character error rate on characters without punctuation (``asr.cer_raw``, basis
+``raw``). ``zh_to_simplified`` (default false) converts both sides to simplified first
+(needs ``zhconv``); left off, a transcript in traditional characters disagrees with the
+recognizer's simplified output and is dropped, which is the intent for the replay data
+(the training text should be simplified Mandarin). Both use the
+threshold ``max_raw_cer``. The recognizer gets ``language`` too (Whisper's generate), so a
+multilingual model must be configured (``model_id``); the Japanese-only default
+kotoba-whisper is refused for ``en`` / ``zh``. An item whose ``meta["language"]`` (set by
+the text stage) differs from ``config.language`` is rejected (``language_mismatch``).
+To use the source transcripts as they are, disable the stage (``enabled: false``).
+
 Backends are chosen by ``config.backend`` from :data:`BACKENDS` (``register_backend`` adds
 more, e.g. faster-whisper or ReazonSpeech). The default ``transformers_whisper`` with
 ``kotoba-tech/kotoba-whisper-v2.0`` is what CuteTTS-jp used (fp16 on CUDA, fp32 on CPU).
@@ -49,6 +64,14 @@ from typing import Any, Protocol, runtime_checkable
 
 import numpy as np
 
+from .lang import (
+    DEFAULT_LANGUAGE,
+    item_language,
+    normalize_en_words,
+    normalize_language,
+    normalize_zh_chars,
+    wer,
+)
 from .text import (
     ANALYZER_KINDS,
     LONG_VOWEL,
@@ -235,6 +258,7 @@ class TransformersWhisperBackend:
 
 
 def _transformers_whisper_factory(cfg: AsrConfig) -> AsrBackend:
+    options: dict[str, Any] = {"language": cfg.language, **dict(cfg.backend_options)}
     return TransformersWhisperBackend(
         cfg.model_id,
         device=cfg.device,
@@ -242,7 +266,7 @@ def _transformers_whisper_factory(cfg: AsrConfig) -> AsrBackend:
         batch_size=cfg.batch_size,
         max_new_tokens=cfg.max_new_tokens,
         num_beams=cfg.num_beams,
-        **dict(cfg.backend_options),
+        **options,
     )
 
 
@@ -302,9 +326,19 @@ class AsrConfig:
     max_raw_cer: float = DEFAULT_MAX_RAW_CER
     #: When a reading is missing: judge by the raw CER ("raw") or do not judge ("skip").
     without_reading: str = "raw"
+    #: ``ja`` (reading CER) / ``en`` (WER) / ``zh`` (CER without punctuation).
+    language: str = DEFAULT_LANGUAGE
+    #: ``zh`` only: compare in simplified characters (needs ``zhconv``).
+    zh_to_simplified: bool = False
 
     def __post_init__(self) -> None:
         self.enabled = bool(self.enabled)
+        self.language = normalize_language(self.language)
+        if self.language != DEFAULT_LANGUAGE and self.model_id == DEFAULT_MODEL_ID:
+            raise ValueError(
+                f"asr.language={self.language!r} needs a multilingual model_id "
+                f"({DEFAULT_MODEL_ID} is Japanese only), e.g. openai/whisper-large-v3-turbo"
+            )
         self.batch_size = int(self.batch_size)
         self.max_new_tokens = int(self.max_new_tokens)
         self.num_beams = int(self.num_beams)
@@ -388,6 +422,10 @@ class AsrStage:
         todo: list[tuple[Item, np.ndarray]] = []
         t0 = time.perf_counter()
         for item in items:
+            lang = item_language(item.meta)
+            if lang != cfg.language:
+                item.reject(self.name, "language_mismatch", language=lang, expected=cfg.language)
+                continue
             duration = item.duration
             if duration > cfg.max_seconds:
                 item.reject(self.name, "too_long_for_asr", duration=duration, limit=cfg.max_seconds)
@@ -444,6 +482,9 @@ class AsrStage:
         comparison = "asr_vs_asr" if item.text_source == "asr" else "text_vs_asr"
         item.set_metric(self.name, "text_source", item.text_source)
         item.set_metric(self.name, "comparison", comparison)
+        if cfg.language != DEFAULT_LANGUAGE:
+            self._score_foreign(item, asr_text, comparison)
+            return
 
         reading_fn = self.reading_fn
         item.set_metric(self.name, "analyzer", self.analyzer_name)
@@ -484,6 +525,45 @@ class AsrStage:
         item.set_metric(self.name, "cer", value)
         detail.update(cer=value, limit=limit)
         if value > limit:
+            item.reject(self.name, "asr_mismatch", **detail)
+        else:
+            item.accept(self.name, judged=True, **detail)
+
+    def _score_foreign(self, item: Item, asr_text: str, comparison: str) -> None:
+        """``en``: WER on words; ``zh``: CER on characters (module doc). No reading."""
+        cfg = self.config
+        item.set_metric(self.name, "analyzer", "none")
+        value: float | None
+        if cfg.language == "en":
+            ref_w, hyp_w = normalize_en_words(item.text), normalize_en_words(asr_text)
+            value = wer(ref_w, hyp_w)
+            basis, ref_len = "wer", len(ref_w)
+            if value is not None:
+                item.set_metric(self.name, "wer", value)
+        else:
+            simp = cfg.zh_to_simplified
+            ref_c = normalize_zh_chars(item.text, to_simplified=simp)
+            hyp_c = normalize_zh_chars(asr_text, to_simplified=simp)
+            value = cer(ref_c, hyp_c)
+            basis, ref_len = "raw", len(ref_c)
+            if value is not None:
+                item.set_metric(self.name, "cer_raw", value)
+        if value is None:
+            item.reject(self.name, "empty_reference", asr_text=asr_text)
+            return
+        item.set_metric(self.name, "ref_len_raw", ref_len)
+        item.set_metric(self.name, "cer_basis", basis)
+        item.set_metric(self.name, "cer", value)
+        detail: dict[str, Any] = {
+            "text_source": item.text_source,
+            "comparison": comparison,
+            "basis": basis,
+            "language": cfg.language,
+            "asr_text": asr_text,
+            "cer": value,
+            "limit": cfg.max_raw_cer,
+        }
+        if value > cfg.max_raw_cer:
             item.reject(self.name, "asr_mismatch", **detail)
         else:
             item.accept(self.name, judged=True, **detail)

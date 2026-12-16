@@ -10,6 +10,17 @@ For every live item the stage
 3. optionally rejects items whose duration does not fit the text length
    (``text_audio_length_mismatch``).
 
+Language
+--------
+The language of an item is ``config.language`` when set, else ``meta["language"]`` of the
+source, else ``ja`` (:func:`hojo_jp.data.pipeline.lang.item_language`); it is written back
+to ``meta["language"]`` so the manifest row carries it. Only Japanese is analyzed. English
+and Chinese never reach the analyzer (no Mecari, no reading): the stage stores
+``item.text_rendered`` (the raw text as the upstream inference tokenizes it,
+:func:`~hojo_jp.data.pipeline.lang.upstream_raw_text`) and ``item.frontend_id``
+(``upstream-raw-<lang>-r1``); the length check still runs, with the thresholds of the
+config (set them per language: the defaults are for Japanese characters).
+
 Analyzers
 ---------
 ``auto`` (default) uses :mod:`hojo_jp.text` (Mecari) when it can be imported *and* one
@@ -53,6 +64,13 @@ from typing import Any, Protocol, runtime_checkable
 
 from loguru import logger
 
+from .lang import (
+    DEFAULT_LANGUAGE,
+    item_language,
+    normalize_language,
+    raw_frontend_id,
+    upstream_raw_text,
+)
 from .types import Item
 
 __all__ = [
@@ -343,8 +361,13 @@ class TextConfig:
     min_seconds_per_char: float | None = DEFAULT_MIN_SECONDS_PER_CHAR
     min_chars_for_ratio: int = 3
     length_unit: str = "chars"
+    #: ``ja`` / ``en`` / ``zh`` for every item of the source; ``None`` = the source's
+    #: ``meta["language"]`` (Japanese when absent).
+    language: str | None = None
 
     def __post_init__(self) -> None:
+        if self.language is not None:
+            self.language = normalize_language(self.language)
         if self.analyzer not in ANALYZER_KINDS:
             raise ValueError(
                 f"text.analyzer must be one of {ANALYZER_KINDS}, got {self.analyzer!r}"
@@ -390,12 +413,11 @@ class TextStage:
         if not self.config.enabled or not items:
             return
         t0 = time.perf_counter()
-        analyzer = self.analyzer
         for item in items:
-            self._process_one(item, analyzer)
+            self._process_one(item)
         self.timings["text"] += time.perf_counter() - t0
 
-    def _process_one(self, item: Item, analyzer: Analyzer) -> None:
+    def _process_one(self, item: Item) -> None:
         cfg = self.config
         text = item.text
         if not unicodedata.normalize("NFKC", text).strip():
@@ -406,6 +428,13 @@ class TextStage:
             item.reject(self.name, "no_lexical_content")
             return
 
+        language = item_language(item.meta, cfg.language)
+        item.meta["language"] = language
+        if language != DEFAULT_LANGUAGE:
+            self._process_raw(item, language, num_chars)
+            return
+
+        analyzer = self.analyzer  # built on the first Japanese item only
         item.set_metric(self.name, "analyzer", analyzer.name)
         try:
             analysis = analyzer.analyze(text)
@@ -428,6 +457,18 @@ class TextStage:
 
         unit = cfg.length_unit if (cfg.length_unit == "chars" or reading is not None) else "chars"
         n = num_chars if unit == "chars" else len(reading or "")
+        if not self._length_ok(item, n, unit):
+            return
+
+        detail: dict[str, Any] = {"analyzer": analyzer.name, "has_reading": reading is not None}
+        note = getattr(analyzer, "note", None)
+        if note:
+            detail["analyzer_note"] = note
+        item.accept(self.name, **detail)
+
+    def _length_ok(self, item: Item, n: int, unit: str) -> bool:
+        """Seconds-per-character check; rejects and returns False on a mismatch."""
+        cfg = self.config
         item.set_metric(self.name, "num_chars", n)
         item.set_metric(self.name, "length_unit", unit)
         duration = item.duration
@@ -450,10 +491,19 @@ class TextStage:
                     length_unit=unit,
                     duration=duration,
                 )
-                return
+                return False
+        return True
 
-        detail: dict[str, Any] = {"analyzer": analyzer.name, "has_reading": reading is not None}
-        note = getattr(analyzer, "note", None)
-        if note:
-            detail["analyzer_note"] = note
-        item.accept(self.name, **detail)
+    def _process_raw(self, item: Item, language: str, num_chars: int) -> None:
+        """English / Chinese: no analyzer; keep the upstream raw text (module doc)."""
+        rendered = upstream_raw_text(item.text)
+        item.text_analysis = None
+        item.reading = None
+        item.text_rendered = rendered
+        item.frontend_id = raw_frontend_id(language)
+        item.set_metric(self.name, "analyzer", "raw")
+        item.set_metric(self.name, "language", language)
+        item.set_metric(self.name, "has_reading", False)
+        if not self._length_ok(item, num_chars, "chars"):
+            return
+        item.accept(self.name, analyzer="raw", language=language, frontend_id=item.frontend_id)

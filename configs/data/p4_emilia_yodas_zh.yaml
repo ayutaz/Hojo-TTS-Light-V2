@@ -1,0 +1,73 @@
+# Phase 4 replay（EXP-022）: amphion/Emilia-Dataset の Emilia-YODAS/ZH（CC BY 4.0、gate auto）
+# 中国語の会話調（講演・番組）。AISHELL-3（読み上げ）を補う。docs/datasets/replay-en-zh.md
+# 実行は p4_aishell3_zh.yaml と同じ（SOURCES に emilia_yodas_zh）。
+# 出力の manifest 行: dataset_id=emilia_yodas_zh、language=zh、text_rendered と frontend_id=upstream-raw-zh-r1。
+# - tar は 9 本・8.55 GB（最後の 1 本は 0.09 GB）。各 tar の先頭から 5 h（dnsmos 3.0 以上）だけ読む。
+# - 書き起こし（ASR）に繁体字・広東語の誤認識・明らかな誤りが混じる（2026-12-17 に先頭 256 KB で確認）。
+#   ASR の CER を厳しめ（0.15）にし、簡体字への変換をしない（繁体字の行は whisper の簡体字の出力と
+#   食い違って落ちる）。広東語の音声は whisper（language=zh）の出力と食い違って落ちる。
+name: p4-emilia_yodas_zh
+output_dir: /workspace/data/p4/emilia_yodas_zh
+preprocessing_version: hojo-jp-p4
+source:
+  kind: source
+  target: hojo_jp.data.sources.stream:EmiliaSource
+  shards:
+    - Emilia-YODAS/ZH/ZH-B000000.tar
+    - Emilia-YODAS/ZH/ZH-B000001.tar
+    - Emilia-YODAS/ZH/ZH-B000002.tar
+    - Emilia-YODAS/ZH/ZH-B000003.tar
+    - Emilia-YODAS/ZH/ZH-B000004.tar
+    - Emilia-YODAS/ZH/ZH-B000005.tar
+    - Emilia-YODAS/ZH/ZH-B000006.tar
+    - Emilia-YODAS/ZH/ZH-B000007.tar
+    - Emilia-YODAS/ZH/ZH-B000008.tar
+  kwargs:
+    subset: Emilia-YODAS/ZH
+    repo_id: Amphion/Emilia-Dataset
+    language: zh
+    max_hours_per_shard: 5.0
+    select:
+      - {field: dnsmos, min: 3.0, missing: drop}
+    accounting: {max_missing_ratio: 0.05}
+shard_size: 500
+batch_size: 128
+stages:
+  resample: {target_sample_rate: 24000, quality: kaiser_best, device: auto}
+  trim: {method: silero, threshold: 0.5, margin_sec: 0.15, backend: auto, device: auto, batch_size: 128}
+  loudness: {target_lufs: -23.0, max_peak_dbfs: -1.0, device: auto}
+  length: {min_sec: 1.0, max_sec: 20.0}
+  text:
+    language: zh               # Mecari を通さない。text_rendered = 上流の推論と同じ生テキスト
+    analyzer: simple           # 日本語の行が来たときだけ使う（zh では呼ばれない）
+    max_seconds_per_char: 0.50 # 漢字 1 字 1 音節。普通は 0.17〜0.30 s/字
+    min_seconds_per_char: 0.08 # 12.5 字/秒より速いものは音声が途中で切れている
+  quality:
+    dnsmos_auto_download: true
+    dnsmos_device: auto
+    dnsmos_backend: auto
+    dnsmos_batch_size: 16
+    min_dnsmos_ovrl: 2.8   # YouTube 由来
+    min_wada_snr_db: 15.0
+    # 品質の判定（DNSMOS・SNR・クリップ・BGM・効果音・F0 の二峰性）は言語に依らない。
+    # 中国語は声調で F0 が動くので、multi_speaker_suspected の率を summary で見る。
+  asr:
+    language: zh               # 日本語の読み CER ではなく CER（句読点除く）。kotoba-whisper は使わない
+    backend: transformers_whisper
+    model_id: openai/whisper-large-v3-turbo
+    device: auto
+    dtype: auto
+    batch_size: 16
+    max_raw_cer: 0.15           # ASR どうしの一致。繁体字・広東語・誤った書き起こしを落とすため厳しめ
+    # 書き起こしをそのまま使う場合は enabled: false（ASR を掛けない）
+  features:
+    device: auto
+    vae_dir: /workspace/ckpt/Hojo-TTS-Light-V2/cuda/audio_vae
+    speaker_dir: /workspace/ckpt/Hojo-TTS-Light-V2/cuda/speaker_encoder
+    batch_size: 32
+    max_batch_seconds: 60.0
+writer: {latent_dtype: float16, speaker_dtype: float16}
+runtime:
+  num_threads: auto
+  cuda_memory_fraction: null
+  progress_every: 500

@@ -102,7 +102,16 @@ def _audio_ext(files: dict[str, bytes]) -> str | None:
 
 # --------------------------------------------------------------------- Emilia
 
-EMILIA_SUBSETS: dict[str, str] = {"Emilia/JA": "emilia_ja", "Emilia-YODAS/JA": "emilia_yodas_ja"}
+EMILIA_SUBSETS: dict[str, str] = {
+    "Emilia/JA": "emilia_ja",
+    "Emilia-YODAS/JA": "emilia_yodas_ja",
+    # Replay data for English / Chinese (docs/datasets/replay-en-zh.md). Emilia-YODAS is
+    # CC BY 4.0; Emilia/EN and Emilia/ZH are CC BY-NC 4.0 (listed, not used).
+    "Emilia-YODAS/EN": "emilia_yodas_en",
+    "Emilia-YODAS/ZH": "emilia_yodas_zh",
+    "Emilia/EN": "emilia_en",
+    "Emilia/ZH": "emilia_zh",
+}
 
 
 class EmiliaSource:
@@ -110,6 +119,13 @@ class EmiliaSource:
 
     Shards are repo paths such as ``"Emilia/JA/JA-B000000.tar"``.
     ``select(meta_json) -> bool`` filters before decoding (e.g. a DNSMOS floor).
+
+    ``language`` (default: from the subset name, ``Emilia-YODAS/EN`` -> ``en``) is written
+    to ``meta["language"]``; the pipeline's text stage keys on it (no Mecari for en / zh).
+    ``max_hours_per_shard`` stops reading a tar once the yielded audio reaches that many
+    hours (the rest of the tar is not transferred): one EN tar holds about 68 h, so a
+    replay set of ~50 h is taken as the head of several tars (more videos and speakers)
+    instead of one whole tar. Such a shard is reported as partial.
     """
 
     def __init__(
@@ -122,11 +138,19 @@ class EmiliaSource:
         shard_lister: Callable[[], list[str]] | None = None,
         select: SelectSpec = None,
         accounting: AccountingOptions | None = None,
+        language: str | None = None,
+        max_hours_per_shard: float | None = None,
     ) -> None:
         if subset not in EMILIA_SUBSETS:
             raise ValueError(f"subset must be one of {sorted(EMILIA_SUBSETS)}")
         self.subset = subset
         self.name = EMILIA_SUBSETS[subset]
+        self.language = (language or subset.rsplit("/", 1)[-1]).lower()
+        if max_hours_per_shard is not None and float(max_hours_per_shard) <= 0:
+            raise ValueError("max_hours_per_shard must be > 0 or None")
+        self.max_seconds_per_shard = (
+            None if max_hours_per_shard is None else float(max_hours_per_shard) * 3600.0
+        )
         self.repo_id = repo_id
         self.revision = revision
         self.fetcher: RangeFetcher = fetcher if fetcher is not None else HttpRangeFetcher()
@@ -160,6 +184,7 @@ class EmiliaSource:
         url = hf_resolve_url(self.repo_id, shard, revision=self.revision)
         position = 0
         produced = 0
+        produced_seconds = 0.0
         stopped = False
         if limit is not None and limit <= 0:
             return
@@ -205,12 +230,24 @@ class EmiliaSource:
                     sample_rate=rate,
                     text=str(meta.get("text") or ""),
                     text_source="asr",
-                    meta={**meta, "shard": shard, SHARD_POSITION_KEY: index},
+                    meta={
+                        **meta,
+                        "language": self.language,
+                        "shard": shard,
+                        SHARD_POSITION_KEY: index,
+                    },
                 )
                 acc.extracted(utt.duration)
                 yield utt
                 produced += 1
+                produced_seconds += utt.duration
                 if limit is not None and produced >= limit:
+                    stopped = True
+                    break
+                if (
+                    self.max_seconds_per_shard is not None
+                    and produced_seconds >= self.max_seconds_per_shard
+                ):
                     stopped = True
                     break
         finally:

@@ -1,0 +1,72 @@
+# Phase 4 replay（EXP-022）: amphion/Emilia-Dataset の Emilia-YODAS/EN（CC BY 4.0、gate auto）
+# 英語の会話調。公開重みの事前学習（Emilia）と同じ Emilia-Pipe の出力。docs/datasets/replay-en-zh.md
+# 実行（Vast.ai の 4090、1 GPU を 3 プロセスで分ける）:
+#   python -m tools.vast run --session p4-en <id> -- env SOURCES="emilia_yodas_en libritts_r_en" \
+#     bash scripts/vast_jobs/p4_ingest_replay.sh
+# 出力の manifest 行: dataset_id=emilia_yodas_en、language=en、text_rendered と frontend_id=upstream-raw-en-r1。
+# - tar は 1,362 本（1 本約 1.09 GB・約 68 h）。全体を取らず、離れた 6 本の先頭から各 10 h（json の
+#   dnsmos が 3.0 以上のものの時間）だけ読む。残りのバイトは転送しない。動画と話者を散らすため。
+# - 入力の見込み 60 h、採用の見込み 35〜40 h。tar 1 本で読むバイトは約 0.3 GB（合計 2 GB 弱）。
+# - speaker は動画ごとのダイアライゼーション ID（<動画>_SPEAKER_NN）。動画をまたいだ同一人物は束ねない。
+name: p4-emilia_yodas_en
+output_dir: /workspace/data/p4/emilia_yodas_en
+preprocessing_version: hojo-jp-p4
+source:
+  kind: source
+  target: hojo_jp.data.sources.stream:EmiliaSource
+  shards:                      # 一覧の取得（HF の API 2 回）を省くため明示する
+    - Emilia-YODAS/EN/EN-B000000.tar
+    - Emilia-YODAS/EN/EN-B000227.tar
+    - Emilia-YODAS/EN/EN-B000454.tar
+    - Emilia-YODAS/EN/EN-B000681.tar
+    - Emilia-YODAS/EN/EN-B000908.tar
+    - Emilia-YODAS/EN/EN-B001135.tar
+  kwargs:
+    subset: Emilia-YODAS/EN
+    repo_id: Amphion/Emilia-Dataset   # 小文字の amphion は 307 で転送される（リクエストが 1 回増える）
+    language: en
+    max_hours_per_shard: 10.0
+    select:
+      - {field: dnsmos, min: 3.0, missing: drop}   # データ側の DNSMOS。復号の前に落とす
+    accounting: {max_missing_ratio: 0.05}
+shard_size: 500
+batch_size: 128
+stages:
+  resample: {target_sample_rate: 24000, quality: kaiser_best, device: auto}
+  trim: {method: silero, threshold: 0.5, margin_sec: 0.15, backend: auto, device: auto, batch_size: 128}
+  loudness: {target_lufs: -23.0, max_peak_dbfs: -1.0, device: auto}
+  length: {min_sec: 1.0, max_sec: 20.0}
+  text:
+    language: en               # Mecari を通さない。text_rendered = 上流の推論と同じ生テキスト
+    analyzer: simple           # 日本語の行が来たときだけ使う（en では呼ばれない）
+    max_seconds_per_char: 0.25 # 英字（空白・記号を除く）。普通の速さで 0.07〜0.12 s/字
+    min_seconds_per_char: 0.03 # 33 字/秒より速いものは音声が途中で切れている
+  quality:
+    dnsmos_auto_download: true
+    dnsmos_device: auto
+    dnsmos_backend: auto
+    dnsmos_batch_size: 16
+    min_dnsmos_ovrl: 2.8   # YouTube 由来で BGM が入りやすい。JA_Emilia_Yodas_266h と同じ
+    min_wada_snr_db: 15.0
+    # 品質の判定（DNSMOS・SNR・クリップ・BGM・効果音・F0 の二峰性）は言語に依らない。
+    # 中国語は声調で F0 が動くので、multi_speaker_suspected の率を summary で見る。
+  asr:
+    language: en               # 日本語の読み CER ではなく WER。kotoba-whisper は使わない
+    backend: transformers_whisper
+    model_id: openai/whisper-large-v3-turbo
+    device: auto
+    dtype: auto
+    batch_size: 16
+    max_raw_cer: 0.2           # Emilia の書き起こし（Whisper）と whisper-large-v3-turbo の一致（asr_vs_asr）
+    # 書き起こしをそのまま使う場合は enabled: false（ASR を掛けない）
+  features:
+    device: auto
+    vae_dir: /workspace/ckpt/Hojo-TTS-Light-V2/cuda/audio_vae
+    speaker_dir: /workspace/ckpt/Hojo-TTS-Light-V2/cuda/speaker_encoder
+    batch_size: 32
+    max_batch_seconds: 60.0
+writer: {latent_dtype: float16, speaker_dtype: float16}
+runtime:
+  num_threads: auto
+  cuda_memory_fraction: null
+  progress_every: 500

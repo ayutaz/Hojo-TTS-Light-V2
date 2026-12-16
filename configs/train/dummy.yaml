@@ -1,0 +1,88 @@
+# Runnable example with a tiny dummy model (no weights, seconds on CPU).
+#   uv run python -m hojo_jp.train --config configs/train/dummy.yaml
+# Parameter names mimic OnlineWavTtsModel, so the params rules below are the
+# Stage-J0 freeze pattern (VAE / ECAPA / DiT frozen; LM + adapters + heads trained).
+device: auto
+
+run:
+  output_dir: outputs/train/dummy
+  seed: 1234
+  max_steps: 50
+  log_every: 5
+
+model:
+  target: hojo_jp.train.dummy:build_dummy_model
+  kwargs: {vocab_size: 32, hidden: 16, dropout: 0.1}
+
+loss:
+  target: hojo_jp.train.dummy:DummyTtsLoss
+  kwargs: {noise: true, stop_weight: 1.0}
+
+data:
+  target: hojo_jp.train.dummy:build_dummy_data
+  kwargs: {num_samples: 64, vocab_size: 32}
+  batch_size: 8
+  num_workers: 0
+
+optim:
+  lr: 1.0e-3            # dummy model; the real run uses the paper value 5e-5
+  betas: [0.9, 0.95]
+  weight_decay: 0.01
+  grad_clip: 1.0
+  grad_accum_steps: 2
+
+scheduler:
+  name: cosine
+  warmup_ratio: 0.01
+  min_lr_ratio: 0.1
+
+params:
+  default_trainable: false
+  rules:
+    - match: ["lm.*", "vae_to_lm.*", "vae_input_norm.*", "lm_speaker_linear.*", "stop_predictor.*"]
+      trainable: true
+    - match: ["re:.*norm.*", "re:.*\\.bias"]
+      weight_decay: 0.0
+      note: no weight decay on norms / biases
+    # Pretend rows >= 24 of the text embedding are new Japanese tokens: 10x lr there.
+    - match: ["lm.model.embed_tokens.weight"]
+      rows: [24, null]
+      lr_scale: 10.0
+  eval_modules: ["audio_diffusion_head", "wav_encoder", "speaker_encoder"]
+
+precision:
+  mode: bf16            # autocast; fp32 | bf16 | fp16 (+GradScaler)
+  master_dtype: fp32    # trainable weights in fp32 (R-020)
+  model_dtype: keep
+
+nonfinite:
+  max_consecutive: 10
+
+update_guard:
+  min_moved_ratio: 0.5
+  patience: 3
+  action: stop
+
+checkpoint:
+  every: 20
+  keep_last: 3
+  model_state: trainable
+  resume: auto
+
+log:
+  jsonl: true
+  tensorboard: true
+  wandb: false
+  module_groups:
+    text_embedding: ["lm.model.embed_tokens.*"]
+    lm_layers: ["lm.model.layers.*", "lm.model.norm.*"]
+    audio_in: ["vae_to_lm.*", "vae_input_norm.*"]
+    speaker: ["lm_speaker_linear.*"]
+    stop_head: ["stop_predictor.*"]
+
+eval:
+  every: 25
+  at_end: true
+  hooks:
+    - target: hojo_jp.train.dummy:DummyEvalHook
+      kwargs: {num_samples: 8}

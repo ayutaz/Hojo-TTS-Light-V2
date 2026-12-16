@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Tests must never touch the network for model weights / experiment tracking.
+  HF_HUB_OFFLINE: "1"
+  TRANSFORMERS_OFFLINE: "1"
+  WANDB_MODE: disabled
+  UV_NO_PROGRESS: "1"
+
+jobs:
+  lint:
+    name: lint (ruff, mypy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: |
+            uv.lock
+            pyproject.toml
+
+      - name: Check uv.lock is up to date
+        run: uv lock --check
+
+      # Only the dev tools; no torch / project dependencies are installed here.
+      - name: Install dev tools
+        run: uv sync --only-group dev --frozen
+
+      # Upstream dirs (model/, onnx/, utils/, infer.py) are excluded in pyproject.toml.
+      - name: ruff check
+        run: uv run --no-sync ruff check . --output-format github
+
+      - name: ruff format --check
+        run: uv run --no-sync ruff format --check .
+
+      - name: mypy (hojo_jp)
+        run: uv run --no-sync mypy
+
+  test:
+    name: pytest (${{ matrix.os }}, py${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python-version: ["3.10", "3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-suffix: py${{ matrix.python-version }}
+          cache-dependency-glob: |
+            uv.lock
+            pyproject.toml
+
+      - name: Create venv
+        run: uv venv --python ${{ matrix.python-version }}
+
+      # CPU-only PyTorch. The CUDA (cu128) source in pyproject.toml is bypassed with
+      # --no-sources, and --torch-backend cpu keeps the resolver on the CPU index so
+      # no nvidia-* / triton wheels are ever downloaded.
+      - name: Install CPU torch
+        run: uv pip install torch==2.7.1 torchaudio==2.7.1 --index-url https://download.pytorch.org/whl/cpu
+
+      - name: Install project + dev group
+        run: uv pip install --no-sources --torch-backend cpu -e . --group dev
+
+      - name: pytest
+        run: uv run --no-sync pytest -q

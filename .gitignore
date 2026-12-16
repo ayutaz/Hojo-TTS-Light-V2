@@ -1,0 +1,62 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.python-version.local
+
+# --- Tooling caches ---
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+.ipynb_checkpoints/
+
+# --- Secrets ---
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+vast_api_key
+*api_key*.txt
+
+# --- Model weights / artifacts ---
+/exported/
+/checkpoints/
+*.safetensors
+*.onnx
+*.onnx.data
+*.pt
+*.pth
+*.ckpt
+*.bin
+
+# --- Data / outputs / logs ---
+/data/
+/cache/
+/outputs/
+wandb/
+/runs/
+lightning_logs/
+/logs/
+
+# --- Audio (repo assets are kept) ---
+*.wav
+*.flac
+*.mp3
+!assets/**
+
+# --- OS / editor ---
+.DS_Store
+.idea/
+.vscode/
+*.swp

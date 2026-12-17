@@ -233,3 +233,12 @@ def test_j3_replay_config() -> None:
     assert "j2_replay" in str(kw["hf_dir"])
     assert cfg.model.kwargs["tokenizer_extension"] is False and kw["tokenizer_extension"] is False
     assert cfg.scheduler.total_steps == cfg.run.max_steps
+
+
+def test_j4_stop_config() -> None:
+    cfg = load_config(REPO / "configs" / "train" / "j4_stop.yaml", ["data.kwargs.data_dir=/x"])
+    kw = cfg.data.kwargs
+    assert kw["pad_silence_frames"] == 0 and kw["silence_latent"] is None
+    assert kw["source_weights"] == {"ja": 0.6, "en": 0.2, "zh": 0.2}
+    assert cfg.model.kwargs["hf_dir"] == kw["hf_dir"] and "j3_replay" in str(kw["hf_dir"])
+    assert cfg.scheduler.total_steps == cfg.run.max_steps == 15000

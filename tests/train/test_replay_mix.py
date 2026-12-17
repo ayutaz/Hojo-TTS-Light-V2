@@ -220,3 +220,16 @@ def test_j2_replay_config() -> None:
     assert 100 <= (cfg.scheduler.warmup_steps or 0) < cfg.run.max_steps // 10
     hooks = cfg.eval.hooks
     assert hooks and "hojo_ja" in hooks[0].kwargs["eval_set"]  # evaluation stays Japanese
+
+
+def test_j3_replay_config() -> None:
+    cfg = load_config(REPO / "configs" / "train" / "j3_replay.yaml", ["data.kwargs.data_dir=/x"])
+    kw = cfg.data.kwargs
+    assert kw["source_key"] == "language" and kw["source_weight_unit"] == "hours"
+    assert kw["source_weights"] == {"ja": 0.6, "en": 0.2, "zh": 0.2}
+    assert sum(kw["source_weights"].values()) == pytest.approx(1.0)
+    # J2 から続ける
+    assert cfg.model.kwargs["hf_dir"] == kw["hf_dir"]
+    assert "j2_replay" in str(kw["hf_dir"])
+    assert cfg.model.kwargs["tokenizer_extension"] is False and kw["tokenizer_extension"] is False
+    assert cfg.scheduler.total_steps == cfg.run.max_steps

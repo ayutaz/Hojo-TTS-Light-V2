@@ -1,0 +1,138 @@
+# J5 floor: J4 の最終 checkpoint から、発話の後ろに「その発話でいちばん静かなフレーム」を 2 つ足して止める（pad_mode: floor）。
+#   J1〜J3 はデジタル無音の VAE mu を 6 フレーム足した。推論でその決まった無音を作れず、止まれなかった（EXP-010）。
+#   J4 は何も足さず、発話の自然な終わりで止める。日本語は最良になった（EXP-011）。
+#   ただし英語は句の切れ目で早く止まり、中国語は言い終えた後に止まりにくい。
+#   ここでは、話者・録音ごとの静かな音を短く足し、「静かな音が続いたら止める」形にして、両方を抑えられるかを見る。
+# 起動（RTX 4090）:
+#   K=4 CONFIG=configs/train/j5_floor.yaml RUN_NAME=j5_floor DATA_DIR=/workspace/data/j3 BATCH=8 \
+#     EXTRA_OVERRIDES=optim.grad_accum_steps=2 bash scripts/vast_jobs/p2_train_j1.sh
+# 前提: /workspace/export/j4_stop_step15000、/workspace/data/j3
+device: auto
+
+run:
+  output_dir: outputs/train/j5_floor
+  seed: 5678
+  max_steps: 10000
+  log_every: 20
+
+model:
+  target: hojo_jp.train.model_builder:build_online_tts_model
+  kwargs:
+    hf_dir: /workspace/export/j4_stop_step15000   # J4 final, exported (already kana-extended)
+    tokenizer_extension: false   # the package above already has the 43 kana (vocab 16428)
+    init_strategy: related
+    max_seq_len: 2048
+    dtype: fp32
+
+loss:
+  target: hojo_jp.train.losses:FlowMatchingStopLoss
+  kwargs: {cfg_strength: 0.0, dt: 0.0, drop_truncated_stop: true}
+
+data:
+  target: hojo_jp.train.datasets:build_train_data
+  kwargs:
+    data_dir: /workspace/data/j3   # J3 と同じ統合データ (latents/ speaker/ manifest/ text/ splits/)
+    hf_dir: /workspace/export/j4_stop_step15000   # must resolve to the same package as model.kwargs
+    tokenizer_extension: false
+    init_strategy: related
+    style: D                       # ADR-002
+    split: train
+    max_seq_len: 2048
+    min_target_frames: 13          # ~1 s
+    max_target_frames: 300         # 24 s incl. silence; longer utterances are dropped, not cut
+    max_ref_frames: 125            # 10 s of reference latents
+    pad_silence_frames: 2          # 0.16 秒。その発話でいちばん静かなフレームを 2 つ足す
+    pad_mode: floor
+    silence_latent: auto           # floor の「静かさ」はデジタル無音の mu への距離で測る
+    ref_fallback: drop             # utterances without another one in their voice cluster
+    bucket_size_multiplier: 50
+    seed: 5678
+    # 言語ごとの時間の割合。manifest の language 列（ja / en / zh）で混ぜる。日本語の中の
+    # ソース（gol、moe、Emilia、CV、JSUT）は J1 と同じ自然な割合のまま。
+    source_key: language
+    source_weights: {ja: 0.6, en: 0.2, zh: 0.2}
+    source_weight_unit: hours      # 重みは音声の時間の割合（発話数ではない）
+    samples_per_epoch: null        # 既定 = 残った発話数
+
+  batch_size: 16                 # K=4: 18-21 GB (EXP-003)
+  num_workers: 4
+  drop_last: true
+
+optim:
+  lr: 1.0e-5                     # J4 と同じ
+  betas: [0.9, 0.95]
+  eps: 1.0e-8
+  weight_decay: 0.01
+  grad_clip: 1.0
+  grad_accum_steps: 1
+
+scheduler:
+  name: cosine
+  warmup_steps: 300              # 2%: the optimizer state is new (weights-only start)
+  min_lr_ratio: 0.1
+  total_steps: 10000            # fixed so that a resume with another max_steps keeps the curve
+
+params:
+  default_trainable: true
+  rules:
+    # The VAE is listed as lm.wav_encoder.* (shared with the LM wrapper); audio_head is unused.
+    - match: ["lm.wav_encoder.*", "wav_encoder.*", "speaker_encoder.*", "audio_head.*"]
+      trainable: false
+      note: frozen VAE / ECAPA (latents and embeddings are precomputed) and the unused head
+    - match: ["re:.*norm.*", "re:.*\\.bias"]
+      weight_decay: 0.0
+  eval_modules: ["wav_encoder", "lm.wav_encoder", "speaker_encoder"]
+
+precision:
+  mode: bf16                     # LM in bf16 autocast; DiT runs in fp32 outside autocast
+  master_dtype: fp32             # ADR-004
+  model_dtype: keep
+
+nonfinite:
+  max_consecutive: 10
+
+update_guard:
+  min_moved_ratio: 0.5
+  patience: 3
+  action: stop
+
+checkpoint:
+  every: 1000                    # 1 個 1.9 GB。HF の private repo に退避する（ADR-005）
+  keep_last: 3
+  model_state: trainable
+  resume: auto
+
+log:
+  tensorboard: false
+  wandb: false
+  module_stats_every: 500
+  module_groups:
+    text_embedding: ["lm.model.embed_tokens.*"]
+    lm_layers: ["lm.model.layers.*", "lm.model.norm.*"]
+    audio_in: ["vae_to_lm.*", "vae_input_norm.*"]
+    lm_speaker_linear: ["lm_speaker_linear.*"]
+    dit: ["audio_diffusion_head.*"]
+    stop_head: ["stop_predictor.*"]
+
+eval:
+  every: 2000                    # 日本語の読み CER（J1 と同じフック）。英中は終了後に
+                                 # docs/evaluation/j1-final.md の en_zh（英 WER・中 CER）で測る
+  at_end: true
+  hooks:
+    - target: hojo_jp.train.tts_eval:ReadingCerEvalHook
+      kwargs:
+        eval_set: data/eval/hojo_ja_cat_v1_D.json
+        conditions:
+          - {name: D, input: synth_text}     # 学習と同じ D 案入力
+          - {name: raw, input: text}         # 原文入力
+        reference_audio: /workspace/ref_ja_tsukuyomi.wav
+        asr: {backend: hf_whisper, model: kotoba-whisper-v2.0, device: cuda, max_new_tokens: 128}
+        asr_offload: true          # ASR は評価の間だけ GPU に載せ、終わったら CPU に戻す
+        asr_batch_size: 16
+        reading_converter: pyopenjtalk_cutetts
+        diffusion_steps: 1
+        seed: 42
+        quick_per_category: 5      # 通常の評価は各カテゴリ 5 文（6 カテゴリ × 5 = 30 文/条件）
+        full_every: 5000           # 5k・10k は 120 文すべて
+        save_audio: 4              # 条件ごとに保存する音声の数（<run>/eval/step-*/audio/、git に入れない）
+        max_audio_seconds: 20      # 停止しないときの上限は 2 倍の 40 秒（上流の生成長の見積もり）

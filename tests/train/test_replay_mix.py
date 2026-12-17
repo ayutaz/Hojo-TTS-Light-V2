@@ -242,3 +242,12 @@ def test_j4_stop_config() -> None:
     assert kw["source_weights"] == {"ja": 0.6, "en": 0.2, "zh": 0.2}
     assert cfg.model.kwargs["hf_dir"] == kw["hf_dir"] and "j3_replay" in str(kw["hf_dir"])
     assert cfg.scheduler.total_steps == cfg.run.max_steps == 15000
+
+
+def test_j5_floor_config() -> None:
+    cfg = load_config(REPO / "configs" / "train" / "j5_floor.yaml", ["data.kwargs.data_dir=/x"])
+    kw = cfg.data.kwargs
+    assert kw["pad_silence_frames"] == 2 and kw["pad_mode"] == "floor"
+    assert kw["silence_latent"] == "auto"
+    assert cfg.model.kwargs["hf_dir"] == kw["hf_dir"] and "j4_stop" in str(kw["hf_dir"])
+    assert cfg.scheduler.total_steps == cfg.run.max_steps == 10000

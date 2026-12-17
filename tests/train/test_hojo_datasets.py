@@ -291,3 +291,19 @@ def test_two_steps_save_and_resume_reproduces(tiny: Path, tmp_path: Path) -> Non
     assert len(full) == 4 and len(part) == 4
     assert part == full
     assert all(np.isfinite(full))
+
+
+def test_pad_mode_floor_repeats_the_utterance_frame_closest_to_silence(tiny: Path) -> None:
+    sil = np.full(64, 0.5, dtype=np.float32)
+    ds = _dataset(tiny, pad_silence_frames=6, silence_latent=sil, pad_mode="floor")
+    i = next(i for i, ex in enumerate(ds.examples) if ex.uid == "u3")
+    target = ShardStore(tiny / "latents").read("u3")
+    nearest = target[int(np.argmin(((target - sil) ** 2).sum(axis=1)))]
+    item = ds[(i, 2)]
+    assert item["target_frames"] == 11 + 6
+    labels = item["audio_labels"][item["audio_loss_mask"]]
+    torch.testing.assert_close(labels[-6:], torch.from_numpy(np.tile(nearest, (6, 1))))
+    torch.testing.assert_close(labels[:11], torch.from_numpy(target))
+    assert int(item["stop_labels"].sum()) == 1
+    with pytest.raises(ValueError, match="pad_mode"):
+        _dataset(tiny, pad_silence_frames=6, silence_latent=sil, pad_mode="noise")

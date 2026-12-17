@@ -312,10 +312,13 @@ class PrecomputedTtsDataset(Dataset[dict[str, Any]]):
         min_ref_frames: int = 25,
         pad_silence_frames: int = 0,
         silence_latent: np.ndarray | None = None,
+        pad_mode: str = "silence",
         ref_fallback: str = "drop",
         seed: int = 0,
         source_key: str = "source",
     ) -> None:
+        if pad_mode not in ("silence", "floor"):
+            raise ValueError("pad_mode must be 'silence' or 'floor'")
         if ref_fallback not in ("drop", "self"):
             raise ValueError("ref_fallback must be 'drop' or 'self'")
         if pad_silence_frames > 0 and silence_latent is None:
@@ -329,6 +332,7 @@ class PrecomputedTtsDataset(Dataset[dict[str, Any]]):
         self.max_ref_frames = int(max_ref_frames)
         self.min_ref_frames = int(min_ref_frames)
         self.pad_silence_frames = int(pad_silence_frames)
+        self.pad_mode = pad_mode
         self.silence = (
             None
             if silence_latent is None
@@ -429,6 +433,22 @@ class PrecomputedTtsDataset(Dataset[dict[str, Any]]):
         rng = np.random.default_rng([self.seed, int(epoch), int(index)])
         return int(others[int(rng.integers(others.size))])
 
+    def pad_frame(self, target: np.ndarray) -> np.ndarray:
+        """The ``[1, D]`` frame repeated after the target before the stop label.
+
+        ``silence``: the VAE mu of digital silence (the same for every utterance).
+        ``floor``: the utterance's own frame closest to that silence (its noise floor / room
+        tone). With ``silence`` the model learns to stop only after perfectly clean silence,
+        so a reference with background noise (whose floor the model copies) never reaches it
+        and the stop never fires (EXP-009: +26 dB-down white noise on the reference raised
+        the stop failures from 13% to 41%).
+        """
+        assert self.silence is not None
+        if self.pad_mode == "silence" or target.shape[0] == 0:
+            return self.silence
+        d = ((target.astype(np.float32) - self.silence) ** 2).sum(axis=1)
+        return target[int(np.argmin(d))].reshape(1, LATENT_DIM).astype(np.float32)
+
     def __getitem__(self, key: int | tuple[int, int]) -> dict[str, Any]:
         index, epoch = (key, 0) if isinstance(key, int) else (int(key[0]), int(key[1]))
         ex = self.examples[index]
@@ -437,7 +457,8 @@ class PrecomputedTtsDataset(Dataset[dict[str, Any]]):
         if self.pad_silence_frames > 0:
             assert self.silence is not None
             target = np.concatenate(
-                [target, np.repeat(self.silence, self.pad_silence_frames, axis=0)], axis=0
+                [target, np.repeat(self.pad_frame(target), self.pad_silence_frames, axis=0)],
+                axis=0,
             )
         ref = self.latents.read(ref_ex.uid)
         text_ids = text_segment_ids(self.tokenizer, self.spec, ex.text)
@@ -730,6 +751,7 @@ def build_train_data(
     min_ref_frames: int = 25,
     pad_silence_frames: int = 6,
     silence_latent: str | None = "auto",
+    pad_mode: str = "silence",
     ref_fallback: str = "drop",
     bucket_size_multiplier: int = 50,
     seed: int = 0,
@@ -744,6 +766,8 @@ def build_train_data(
     Or ``manifest`` (merged JSONL) with ``latents_dir`` / ``speaker_dir``.
     ``silence_latent``: ``auto`` (VAE mu of silence, computed once and cached), a ``.npy``
     path, or ``null`` (only with ``pad_silence_frames: 0``).
+    ``pad_mode``: what the ``pad_silence_frames`` frames are: ``silence`` (that latent) or
+    ``floor`` (the utterance's own frame closest to it; :meth:`PrecomputedTtsDataset.pad_frame`).
     ``source_weights``: ``{source: weight}`` over the values of ``row[source_key]``
     (normalised; every source in the data needs a weight, 0 drops it). ``null`` = no mixing.
     ``samples_per_epoch``: utterances drawn per epoch when mixing (default: kept utterances).
@@ -812,6 +836,7 @@ def build_train_data(
         min_ref_frames=min_ref_frames,
         pad_silence_frames=pad_silence_frames,
         silence_latent=sil,
+        pad_mode=pad_mode,
         ref_fallback=ref_fallback,
         seed=seed,
         source_key=source_key,

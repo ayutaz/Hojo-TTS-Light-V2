@@ -26,7 +26,7 @@ tags:
 > **English summary.** A community continued-training of the public [HojoAI/Hojo-TTS-Light-V2](https://huggingface.co/HojoAI/Hojo-TTS-Light-V2) weights for Japanese. It is **not** an official HojoAI release.
 > The tokenizer is extended with 43 kana, and Japanese input must first be converted to a katakana + accent notation ("D-style") with the Mecari frontend.
 > Japanese reading CER is 4.0% on our 120-sentence set (83.1% before training). English and Mandarin are much worse than the original model (WER ~20% / CER 17% vs. 0.2% / 0.3%).
-> Recommended inference: 40-character chunking, `stop_threshold` 0.8, and reference denoising for unknown recordings. Use only voices you are authorized to clone.
+> Recommended inference: 40-character chunking, `stop_threshold` 0.3 (the upstream default), and reference denoising for unknown recordings. Use only voices you are authorized to clone.
 
 公開重み（HojoAI/Hojo-TTS-Light-V2）から、日本語を話せるように継続学習したモデルである。HojoAI の公式の配布物ではない。
 
@@ -81,7 +81,7 @@ tags:
 | 設定 | 推奨 | 理由 |
 |---|---|---|
 | 分割 | 40 字ごとに分けて合成し、つなぐ | 20 秒を超える発話を学習していない。分けないと長い文で止まらないことがある |
-| `stop_threshold` | 0.8（上流の既定は 0.3） | 日本語の読み CER が最良（5.1% → 4.0%）。短い文が途中の間で止まる失敗が減る |
+| `stop_threshold` | 0.3（上流の既定） | 0.8 にすると、学習で聞いた声の日本語は良くなる（5.1% → 4.0%）。ただし、未学習の話者で止まらない失敗が 7.0% から 58.9% に増える（EXP-012） |
 | 参照の雑音除去（`ref_denoise`） | 未知の録音（スタジオ録音でないもの）を参照にするときは使う | 参照に背景雑音があると、止まらずに生成を続ける。雑音を除くと直る（4.2 節） |
 | 参照の言語 | 合成する文と同じ言語の話者 | 日本語話者の声で英語を読ませると崩れやすい（5 節） |
 
@@ -95,7 +95,7 @@ python infer.py \
   --text "キョ'ーワ/イ'ー/テ'ンキデスネ。" \
   --reference_audio ref.wav \
   --output_path out.wav \
-  --stop_threshold 0.8
+  --stop_threshold 0.3
 ```
 
 日本語化のコード（`hojo_jp`）を使う場合:
@@ -108,7 +108,7 @@ text = render_tagged(analyze("今日はいい天気ですね。"), "D").text  # 
 synth = hojo_torch.create(
     model_dir="<このリポジトリをダウンロードした場所>",
     reference_audio="ref.wav",
-    stop_threshold=0.8,
+    stop_threshold=0.3,
     chunk_max_chars=40,   # 40 字分割
     ref_denoise=True,     # 未知の録音を参照にするとき（要 noisereduce、eval extra）
 )
@@ -137,9 +137,9 @@ wav = synth(text)  # 24 kHz
 | モデル | `stop_threshold` | 分割 | 読み CER（95% CI） | short | 停止の失敗 |
 |---|---|---|---|---:|---:|
 | 学習前 | 0.3 | 40 字 | 83.1%（78.8〜87.4%） | 57.0% | 5.8% |
-| J4 | 0.3 | 40 字 | 5.1%（2.3〜8.4%） | 15.8% | 1.7% |
+| **J4** | **0.3** | **40 字** | **5.1%（2.3〜8.4%）** | 15.8% | 1.7% |
 | J4 | 0.3 | なし | 5.9%（2.9〜9.3%） | 15.8% | 3.3% |
-| **J4** | **0.8** | **40 字** | **4.0%（1.7〜6.8%）** | 10.5% | 2.5% |
+| J4 | 0.8 | 40 字 | 4.0%（1.7〜6.8%） | 10.5% | 2.5% |
 | J4 | 0.8 | なし | 4.8%（2.4〜7.8%） | 10.5% | 5.8% |
 
 - しきい値を 0.95 にすると、停止の失敗が 17.5%（40 字）・24.2%（分割なし）に増える。
@@ -156,10 +156,11 @@ wav = synth(text)  # 24 kHz
 | 学習前 | そのまま | 88.3%（86.5〜90.1%） | 0.946（0.943〜0.950） | 8.9% |
 | J4 | そのまま | 32.4% | 0.871 | 81.0% |
 | **J4** | **雑音除去** | **9.1%（6.9〜11.5%）** | **0.882** | **7.0%** |
+| J4（`stop_threshold` 0.8） | 雑音除去 | 11.6%（8.9〜14.4%） | 0.878 | 58.9% |
 
 - 1 行目は ASR の誤りの床と、SIM の上限の目安。
 - 学習前の SIM が高いのは、読めない音声でも参照の声質をよく写すため。
-- J4 の `stop_threshold` は、評価の既定（0.3）とみられる。0.8 での FLEURS の値は測っていない（要確認）。
+- 特に記さない行の `stop_threshold` は 0.3。0.8 の行は EXP-012 による。未学習の話者では停止の確率の山が低いとみられ、0.8 では止まりにくい。
 - J4 の「そのまま」の行の信頼区間は、記録に無い。
 
 ### 3.4 英語・中国語（自作、英 41 文・中 35 文）
@@ -194,7 +195,7 @@ wav = synth(text)  # 24 kHz
 2. **言語をまたいだ参照に弱い。** 日本語話者の声で英語を読ませると、英 WER 55.3%。言語をまたいだ参照は学習で見ていない。
 3. **雑音のある参照では止まらない。** 参照に背景雑音があると、文を言い終えた後も小さな声で生成を続ける（FLEURS で停止の失敗 81%）。定常雑音の除去（`ref_denoise`）で 7% まで下がる。音楽や人の声のような非定常の雑音には、推論側の除去が効かない可能性がある（未検証）。
 4. **長い文は分割が前提。** 20 秒を超える発話を学習していない。
-5. **短い文が途中の間で止まることがある。** `stop_threshold` 0.8 で減るが、short のカテゴリで 10.5% 残る。
+5. **短い文が途中の間で止まることがある。** short のカテゴリで 15.8%。`stop_threshold` 0.8 で 10.5% に減るが、未学習の話者で止まらなくなるので推奨しない。
 6. **蒸留・CFG をしていない。** 公開の教師モデルが無いので、上流の 1-step の生徒をそのまま学習した。上流の論文にある 10-step の教師の品質や、CFG での調整は使えない。上流の Stop-Aware RL に当たる学習も、このモデルではしていない（試した方法は効かなかった。EXP-007）。
 7. **学習データの声は演技音声に偏る。** 日本語の約 7 割がゲーム・アニメ調の演技音声（gol・moe）。平読み・男性の声・電話などの収録条件は少ない。
 8. **評価の範囲が狭い。** 日本語の読みは 120 文・1 話者の参照、未学習話者は FLEURS の 158 文。アクセント・抑揚・自然さは、自動の指標で測っていない。

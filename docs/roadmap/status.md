@@ -1,14 +1,20 @@
-# 現在の状況（2026-12-17 更新）
+# 現在の状況（2026-12-17 更新、J4 まで）
 
 ## いまの段階
 
-J1（708 時間、K=4、120k step）が終わり、最終評価を EXP-006 にまとめた。いま並行して動いているもの:
+日本語化の学習は J4 まで終わり、**J4 を最終モデルとする**（EXP-011）。
 
-- **Stop-Aware GROW（強化学習）**: H100（instance 66223651）、run `rl_grow`、J1 の最終 checkpoint から 1,500 step（batch 2 × 勾配累積 4、約 11 秒/step）。経過は `python -m tools.vast logs 66223651 --session rl`、評価は `/workspace/runs/rl_grow/`。
-- **英中の replay の前処理**: LibriTTS-R EN・Emilia-YODAS EN は完了。AISHELL-3（66285594）と Emilia-YODAS ZH（66302146）を処理中。出力は J2 の台（66285592）の `/workspace/data/p4/` に Mac 経由で集め、送り終えた台は削除する。
-- **J2（英中 replay）の準備**: 66285592 に J1 のデータ（`/workspace/data/p2/merged`）と書き出し（`/workspace/export/j1_prod_step120000`）を送り済み。英中がそろったら merge して `configs/train/j2_replay.yaml` で学習する。
+- **J4 の推奨設定:** 40 字分割、`stop_threshold` 0.8、未知の録音を参照にするときは参照の雑音除去（`ref_denoise`）。
+- **日本語の読み CER:** 4.0%（学習前 83%）。
+- **未学習話者（FLEURS、雑音除去あり）:** 読み CER 9.1%、SIM 0.882。
 
-J1 の書き出し・最終 checkpoint・評価は Mac の `~/hojo-vast-runs/p2j1/` に回収済み。Vast.ai の費用は累計 約 $30（概算、台帳: docs/costs/ledger.jsonl）。
+**回収済み（Mac の `~/hojo-vast-runs/j2j4/`）:** J2〜J4 の書き出し（ONNX を含む）・最終 checkpoint・評価結果。
+
+**動いている台:** J2〜J4 に使った RTX 4090（instance 66285592）1 台。
+- 学習データ `/workspace/data/j3`（8.6GB、ja・en・zh の統合 latent）を置いたまま止めずにある。
+- 続けて学習しないなら削除する。
+
+**費用:** Vast.ai は累計 約 $45（概算、台帳: docs/costs/ledger.jsonl）。
 
 ## 完了したこと
 
@@ -32,14 +38,21 @@ J1 の書き出し・最終 checkpoint・評価は Mac の `~/hojo-vast-runs/p2j
 | 本番データの取り込み（EXP-004） | gol 293h・moe 218h・Emilia-YODAS 179h・CV 9h・JSUT 9h（計 708h、43.5 万発話）。4090 × 9 台で約 2.5 時間、約 $12 | experiments/EXP-004-p2-ingest.md |
 | t サンプル数の比較（EXP-005） | 10k step で K=4 が読み CER 10.6%、K=10 が 20.4%。K=4 を採用 | experiments/EXP-005-j1-k-compare.md |
 | J1 の最終評価（EXP-006） | 読み CER 5.5%（学習前 83%、40 字分割）。未学習話者の参照で停止が壊れる（FLEURS で 76%）。英中を失った。速さは学習前と同じ（Mac CPU RTF 0.17） | experiments/EXP-006-j1-final.md |
+| Stop-Aware GROW（EXP-007） | 効かなかった。step 500 で読み CER 13.7%（J1 9.0%）、停止の失敗が増えた。止めた | experiments/EXP-007-rl-grow.md |
+| J2 英中 replay 7.5%（EXP-008） | 日本語を保ったまま、英 WER 76%・中 CER 29%（J1 は 99%・102%） | experiments/EXP-008-j2-replay.md |
+| 参照の雑音と停止（EXP-009） | 未学習話者で止まらない原因は参照の背景雑音。参照の雑音除去で FLEURS の停止の失敗 76% → 12% | experiments/EXP-009-ref-noise.md |
+| J3 英中 replay 20%（EXP-010） | 英中の話す力は戻ったが、止まれない。原因は後ろに足した無音 | experiments/EXP-010-j3-replay.md |
+| J4 無音を足さずに止める（EXP-011） | 日本語の読み CER 4.0%・止まらない失敗 2.5%。英 WER 約 20%・中 CER 17%（同じ言語の参照） | experiments/EXP-011-j4-stop.md |
 | 実装 | uv・CI、Vast.ai CLI、Mecari 前処理と一括解析、tokenizer 拡張、学習ループ、HF・ONNX への書き戻し、データ取得と前処理、評価 | architecture/、training/、datasets/、evaluation/、deployment/ |
 
 ## 次に行うこと
 
-1. 強化学習の評価（500 step ごとの full 評価）を見て、J1 より良ければ書き出し、読み（40 字分割）と FLEURS zero-shot の停止の失敗を測り直す（EXP-006 5 節と同じ条件）。
-2. 英中がそろったら J2: merge → `K=4 CONFIG=configs/train/j2_replay.yaml RUN_NAME=j2_replay DATA_DIR=/workspace/data/j2 bash scripts/vast_jobs/p2_train_j1.sh`。英語 WER・中国語 CER と日本語の読みを測る。
-3. 未学習話者への頑健化: 参照音声の拡張（帯域制限・雑音・残響）と、読み上げの多話者データの追加（EXP-006 6 節）。
-4. gol の取り直しと JVS の追加（EXP-004）、CuteTTS-jp 互換の 600 文評価。
+1. **英中の止める位置。** 英語は句の切れ目で止まり、中国語は言い終えた後に止まりにくい。後ろに 1〜2 フレームだけ足す中間の設定を試す（`pad_mode: floor`、実装済み・未使用）。
+2. **雑音のある参照に、学習側で強くする。** 参照音声を拡張する（帯域制限・雑音・残響）。
+3. **言語をまたいだ参照**（日本語話者の声で英語を読む）を学習に入れる。
+4. **CFG・few-step 蒸留。** 公開の教師が無いので、J4 を生徒のまま使う形で十分かを先に判断する。
+5. **公開の準備:** モデルカード、学習コードの整理、HF への公開。公開は利用者の承認を得てから。
+6. gol の取り直しと JVS の追加（EXP-004）、CuteTTS-jp 互換の 600 文評価。
 
 ## 利用者に確認中・依頼中のこと
 
@@ -49,7 +62,7 @@ J1 の書き出し・最終 checkpoint・評価は Mac の `~/hojo-vast-runs/p2j
 
 ## 環境メモ
 
-- Mac: M4 Max、64GB、ディスク空き約 18GB。Python 環境はリポジトリの `.venv`（`uv sync --group dev`）。
+- Mac: M4 Max、64GB、ディスク空き約 58GB。Python 環境はリポジトリの `.venv`（`uv sync --group dev`）。
 - 公開重み: `~/.cache/huggingface/hub/models--HojoAI--Hojo-TTS-Light-V2/snapshots/5a9774bb89cbcadddb37b85b3ce5b0c111aa2eb3/`
 - Vast.ai: キーは `.env` から `~/.config/vastai/vast_api_key` に設定済み。SSH 鍵は登録済み。操作は label `hojo-v2-` のインスタンスだけ。下り 1Gbps 以上（大量取得は 2Gbps 以上）のホストを選ぶ。
 - Vast での手順: `python -m tools.vast run --session <名前> <id> -- bash scripts/vast_jobs/<job>.sh`（`--session` は id より前）。転送は tar over ssh（rsync は案内文で壊れる）。

@@ -63,6 +63,12 @@ done
 [ -f data/eval/hojo_ja_cat_v1_D.json ] || { echo "missing: data/eval/hojo_ja_cat_v1_D.json" >&2; missing=1; }
 [ "$missing" = 0 ] || exit 2
 
+# j1_dn（参照の雑音除去、EXP-009）は noisereduce を使う。pyproject の eval extra にあるが、
+# このジョブは uv sync をしないので、古い venv では足りないときだけ入れる。
+if ! "$PY" -c "import noisereduce" 2>/dev/null; then
+  uv pip install --python "$PY" noisereduce==3.0.3
+fi
+
 if [ "${INSTALL_ZHCONV:-0}" = 1 ] && ! "$PY" -c "import zhconv" 2>/dev/null; then
   uv pip install --python "$PY" zhconv
 fi

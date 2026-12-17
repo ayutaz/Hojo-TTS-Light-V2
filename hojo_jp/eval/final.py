@@ -346,6 +346,9 @@ class Suite:
                 "frontend": frontend or sys_cfg.get("frontend") or "unknown",
                 "description": sys_cfg.get("description", ""),
             }
+            if sys_cfg.get("options"):
+                # 合成器への上乗せ（例 ref_denoise）も結果に残す
+                sys_info["options"] = dict(sys_cfg["options"])
         sys_info.update(extra_system or {})
         synth_cfg = dict(self.cfg.get("synth") or {})
         return EvalConfig(

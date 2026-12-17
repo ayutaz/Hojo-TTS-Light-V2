@@ -13,7 +13,7 @@
 |---|---|---|---:|---|
 | `speed_cuda` | 公式 `infer.py --perf_log` を 1 文 1 プロセス（EXP-001 と同じ） | j1・base_ext・public | D 案 12 文 + 英 3 文 | RTF・初回音声（中央値と p95）、登録時間 |
 | `reading` | hojo_ja_cat_v1（D 案入力）。主は 40 字分割、j1 は分割なしも | j1・base_ext | 120 | 読み CER（95% CI）、カテゴリ別、停止の失敗 |
-| `zeroshot_fleurs` | FLEURS ja の test（実文・未学習話者） | gt・j1・base_ext | 最大 300 | 読み CER・表記 CER・SIM・停止の失敗 |
+| `zeroshot_fleurs` | FLEURS ja の test（実文・未学習話者） | gt・j1・base_ext・j1_dn | 最大 300 | 読み CER・表記 CER・SIM・停止の失敗 |
 | `zeroshot_gol` | gol の held-out ゲーム（merge の split test。演技音声の未学習話者） | gt・j1・base_ext | 最大 300 | 同上 |
 | `en_zh` | 英語・中国語の維持（EXP-022） | public・j1 | 英 41・中 35 | 英 WER・中 CER |
 | Mac `speed_onnx` | 公式 `onnx/infer.py --perf_log`（EXP-000 と同じ） | j1・public（・base_ext） | D 案 12 文 + 英 1 文 | RTF・初回音声 |
@@ -21,6 +21,7 @@
 system:
 
 - `j1`: J1 の書き出しパッケージ（`$PKG`）。
+- `j1_dn`: J1 と同じパッケージ（`$PKG`）で、参照音声に雑音除去をかけて合成する（9 節）。`zeroshot_fleurs` だけで回す。
 - `base_ext`: 学習前（公開重み + 拡張 tokenizer。新しい仮名の行は related 初期化。`$BASE_PKG`）。日本語の項目の比較相手。
 - `public`: 学習前の公開重みそのもの（`$PUB_PKG`）。英中と速さの比較相手。
 - `gt`: zero-shot の目的発話そのもの（VAE 再構成）。CER は ASR の床、SIM は「同じ話者の別発話どうし」の上限の目安。
@@ -75,6 +76,9 @@ python -m tools.vast run --session j1final <id> -- bash scripts/vast_jobs/p4_j1_
 # 一部だけ（例: zero-shot だけ回し直す）
 python -m tools.vast run --session j1final <id> -- \
   env ONLY="zeroshot_fleurs zeroshot_gol" FORCE=1 bash scripts/vast_jobs/p4_j1_final_eval.sh
+# 参照の雑音除去あり（9 節）だけを足す。終わった j1・base_ext・gt は done.json で飛ばされる
+python -m tools.vast run --session j1final <id> -- \
+  env ONLY=zeroshot_fleurs SYSTEMS=j1_dn bash scripts/vast_jobs/p4_j1_final_eval.sh
 ```
 
 | 環境変数 | 既定 |
@@ -136,3 +140,40 @@ REF=<つくよみちゃん VOICEACTRESS100_001 の 24kHz mono> \
 - gol の test にはゲーム単位の held-out が入る（docs/datasets/merge.md 3.2 節）が、声優が学習側の別ゲームに出ている可能性は残る（声クラスタで束ねているので、近い声は同じ split に寄せてある）。
 - 英中の値は whisper-large-v3 によるもので、公開の Seed-TTS-eval の値と直接は比べない。
 - 速さは文の長さ（停止の失敗で音声が延びるとき）に影響される。RTF は音声長で割った値なので比べられるが、上限で止まった文の数（`n_hit_max`）も見る。
+
+## 9. 参照音声の雑音除去（`ref_denoise`）
+
+J1 は、背景雑音のある参照音声を与えると止まらなくなる。原因は参照の背景雑音で、帯域の狭さではない。合成の前に参照へ雑音除去をかけると、次のように直る（FLEURS の未学習話者 158 文。出典は [EXP-009](../experiments/EXP-009-ref-noise.md)）。
+
+| 参照 | 停止の失敗 | 読み CER | SIM（wavlm_sv、元の参照と） |
+|---|---:|---:|---:|
+| そのまま | 76% | 29.7% | 0.878 |
+| 雑音除去あり | 12% | 8.3% | 0.887 |
+
+- 参照の前に無音を足しても、上乗せの効果は無かった（EXP-009）。
+- **推奨: 未知の録音（スタジオ録音でないもの）を参照にするときは `ref_denoise: true` にする。** スタジオ録音のつくよみちゃんでも、白色雑音を足すと停止の失敗が 13% から 41% に上がった。
+
+### 9.1 使い方
+
+`hojo_torch`・`hojo_onnx` のファクトリの引数 `ref_denoise`（既定 `false`）。
+
+```yaml
+# 評価 CLI（python -m hojo_jp.eval）
+synth:
+  spec: hojo_torch
+  options: {reference_audio: data/ref/xxx.wav, ref_denoise: true}
+
+# 最終評価一式（j1_final.yaml）: system の options は synth.options に重ねてファクトリに渡る
+systems:
+  j1_dn:
+    package: $PKG
+    options: {ref_denoise: true}
+```
+
+- 処理: `hojo_jp.eval.adapters._common.prepare_reference`。wav を読み（多 ch は平均）、`noisereduce.reduce_noise(y, sr, stationary=True, prop_decrease=1.0)`（noisereduce 3.0.3、MIT）をかける。元のサンプルレートのまま float32 で書く。
+- 分割合成でも、全部の塊が同じ（雑音を除いた）参照を使う。
+- キャッシュ: `~/.cache/hojo_jp/ref_denoise/<元の wav の sha256>_nr303-stationary-p1.0.wav`。`$HOJO_JP_REF_DENOISE_CACHE` で場所を変えられる。同じ内容の参照は 2 回目からキャッシュを使う。
+- 依存: `noisereduce` は `eval` の extra にある。`ref_denoise: true` のときだけ import し、無ければモデルを読む前に止まる。`p4_j1_final_eval.sh` は既存の `.venv` を使うので、入っていなければ先に `uv pip install --python .venv/bin/python noisereduce==3.0.3` で入れる。
+- 記録: 合成器の `info` に `ref_denoise` が入る。最終評価一式では、system の `options` が `report.json` の `meta.system.options` に残る。
+- SIM は、雑音を除いた参照ではなく、元の参照（`set/audio/ref`）と比べる。
+- 定常雑音のモードなので、一定の音（ハム、空調）はよく消えるが、話し声・音楽のような変わる雑音は残る。また mask を周波数方向に 500Hz の幅でならすので、純音のような細い成分は弱まる（音声の SIM が下がらないことは EXP-009 で確かめた）。

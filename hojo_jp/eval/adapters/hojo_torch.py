@@ -62,6 +62,7 @@ class HojoTorchSynthesizer:
         checkpoint: str | None,
         engine: Any = None,
         chunking: ChunkConfig | None = None,
+        ref_denoise: bool = False,
     ) -> None:
         self.model = model
         self.model_dir = model_dir
@@ -74,6 +75,7 @@ class HojoTorchSynthesizer:
         self.checkpoint = checkpoint
         self.engine = engine
         self.chunking = chunking  # None: no chunked synthesis (the original behaviour)
+        self.ref_denoise = bool(ref_denoise)  # 参照音声の雑音除去（_common.prepare_reference）
         wav_encoder = getattr(model, "wav_encoder", None)
         self.sample_rate = int(getattr(wav_encoder, "sample_rate", _common.SAMPLE_RATE))
         self.last_metrics: dict[str, Any] = {}
@@ -90,6 +92,7 @@ class HojoTorchSynthesizer:
             "diffusion_steps": self.diffusion_steps,
             "seed": self.seed,
             **self.generation,
+            "ref_denoise": self.ref_denoise,
         }
         if self.chunking is not None:
             out.update(self.chunking.describe())
@@ -104,6 +107,8 @@ class HojoTorchSynthesizer:
         seed: int | None = None,
     ) -> np.ndarray | Iterator[np.ndarray]:
         ref = _common.resolve_reference(reference_audio, self.reference_audio)
+        # 分割合成でも、全部の塊がこの（前処理した）参照を使う
+        ref = _common.prepare_reference(ref, denoise=self.ref_denoise)
         use_seed = self.seed if seed is None else seed
         self.last_metrics = {}
         if self.chunking is not None:
@@ -254,6 +259,7 @@ def create(
     chunk_clause_gap_s: float = DEFAULT_CLAUSE_GAP_S,
     chunk_clause_end: str = "none",
     chunk_text_format: str = "auto",
+    ref_denoise: bool = False,
 ) -> HojoTorchSynthesizer:
     """Load Hojo-TTS-Light V2 (PyTorch) and return a Synthesizer.
 
@@ -279,6 +285,9 @@ def create(
         chunk_sentence_gap_s / chunk_clause_gap_s: 文 / 句の切れ目に挟む無音（秒）。
         chunk_clause_end: 句の切れ目で切った塊の末尾。``none``（既定）/ ``period`` / ``keep``。
         chunk_text_format: ``auto``（既定。D 案の記号で判定）/ ``D`` / ``raw``。
+        ref_denoise: 参照音声に雑音除去（noisereduce の定常雑音モード、EXP-009）をかけてから
+            使う（既定 ``False``）。背景雑音のある未知の録音を参照にするときは有効にする。結果は
+            ``~/.cache/hojo_jp/ref_denoise``（``$HOJO_JP_REF_DENOISE_CACHE``）に残す。
     """
     _common.check_choice("backend", backend, BACKENDS)
     chunking = make_chunk_config(
@@ -292,6 +301,8 @@ def create(
     _common.check_choice("dtype", dtype, DTYPES)
     _common.check_choice("diffusion_steps", int(diffusion_steps), (1, 2, 4))
     _common.check_choice("feedback", feedback, ("first", "mean"))
+    if ref_denoise:
+        _common.require_noisereduce()
     resolved_dir = _common.resolve_model_dir(model_dir)
     ckpt_path = Path(checkpoint).expanduser().resolve() if checkpoint else None
     if ckpt_path is not None and not ckpt_path.exists():
@@ -364,6 +375,7 @@ def create(
         checkpoint=str(ckpt_path) if ckpt_path is not None else None,
         engine=engine,
         chunking=chunking,
+        ref_denoise=bool(ref_denoise),
     )
 
 

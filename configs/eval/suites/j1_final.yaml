@@ -13,6 +13,11 @@ systems:
     description: J1（K=4、120k step、708h）を公開形式に書き出したもの
     frontend: mecari-prons_pitch-D-r1+69a896db13fa
     reading_chunks: [40, 0]      # 読み CER は 40 字分割（主）と分割なし（学習中の評価との対応）
+  j1_dn:
+    package: $PKG
+    description: J1 と同じ重み。参照音声に雑音除去（noisereduce 定常、EXP-009）をかけて合成
+    frontend: mecari-prons_pitch-D-r1+69a896db13fa
+    options: {ref_denoise: true} # system の options は synth.options に重ねてファクトリに渡る
   base_ext:
     package: $BASE_PKG
     description: 学習前（公開重み + 拡張 tokenizer。新しい仮名の行は related 初期化）
@@ -66,8 +71,9 @@ tasks:
     chunk_max_chars: [40]
 
   # 未学習話者・実文: FLEURS ja の test（話者 ID が無いので ECAPA のクラスタで疑似話者）。
+  # j1_dn は参照の雑音除去あり（EXP-009）。SIM は元の参照（set/audio/ref）と比べる。
   zeroshot_fleurs:
-    systems: [j1, base_ext]
+    systems: [j1, base_ext, j1_dn]
     source: fleurs_ja
     chunk_max_chars: 40
     gt: true

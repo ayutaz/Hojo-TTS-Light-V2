@@ -92,7 +92,7 @@ synth:
   options: {backend: offline, reference_audio: data/ref/xxx.wav, chunk_max_chars: 40}
 ```
 
-有効なときは、`stream` / `engine` の backend でも 1 つの配列を返す（ストリームにしない）ので、First Audio Latency の計測には使わない。`last_metrics` には 5 節の形でまとめた値が入る。
+有効なときは、`stream` / `engine` の backend でも 1 つの配列を返す（ストリームにしない）ので、First Audio Latency の計測には使わない。参照の雑音除去（`ref_denoise: true`、[j1-final.md 9 節](j1-final.md#9-参照音声の雑音除去ref_denoise)）と一緒に使うと、全部の塊が雑音を除いた同じ参照を使う。`last_metrics` には 5 節の形でまとめた値が入る。
 
 ### 6.3 学習中の checkpoint を、分割あり・なしで 120 文評価する
 

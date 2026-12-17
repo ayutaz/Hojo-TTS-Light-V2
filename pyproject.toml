@@ -50,6 +50,8 @@ eval = [
     "scipy",
     "faster-whisper>=1.1",
     "mlx-whisper>=0.4 ; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    # 参照音声の雑音除去（adapters の ref_denoise=True のときだけ import。MIT）。EXP-009。
+    "noisereduce==3.0.3",
 ]
 # Writing weights back to the official format with rebuilt ONNX graphs (hojo_jp.export).
 # Without it the repository's own onnx/ directory is imported as a namespace package.

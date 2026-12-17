@@ -159,6 +159,13 @@ def test_repo_config_loads(monkeypatch: pytest.MonkeyPatch) -> None:
     assert cfg["systems"]["j1"]["package"] == "/w/pkg"
     required = {k: v for k, v in cfg.items() if k != "sim"}
     assert final._unexpanded(required) == []
+    # 参照の雑音除去（EXP-009）: J1 と同じ重みで FLEURS を回す。既存の system の並びは変えない
+    dn = cfg["systems"]["j1_dn"]
+    assert dn["package"] == cfg["systems"]["j1"]["package"]
+    assert dn["frontend"] == cfg["systems"]["j1"]["frontend"]
+    assert dn["options"] == {"ref_denoise": True}
+    assert cfg["tasks"]["zeroshot_fleurs"]["systems"] == ["j1", "base_ext", "j1_dn"]
+    assert "options" not in cfg["systems"]["j1"]
 
 
 def test_stop_failed_matches_training_definition() -> None:
@@ -251,6 +258,30 @@ def test_run_suite_reading_resume_and_summary(
     assert len(fake_synth_module) == n_before
     final.run_suite(cfg, out, force=True, log=lambda _m: None)
     assert len(fake_synth_module) == n_before + 2
+
+
+def test_system_options_reach_the_factory_and_the_report(
+    tmp_path: Path, fake_synth_module: list[FakeSynth]
+) -> None:
+    es = _eval_set(tmp_path / "set.json")
+    cfg = _suite_cfg(
+        tmp_path,
+        reading={"systems": ["j1", "j1_dn"], "eval_set": str(es), "chunk_max_chars": [40]},
+    )
+    cfg["systems"]["j1_dn"] = {
+        "package": str(tmp_path / "pkg_j1"),
+        "frontend": "D",
+        "options": {"ref_denoise": True},
+    }
+    out = tmp_path / "out"
+    res = final.run_suite(cfg, out, log=lambda _m: None)
+    assert res["errors"] == []
+    by_pkg = [(s.options.get("ref_denoise"), s.options["device"]) for s in fake_synth_module]
+    assert by_pkg == [(None, "cpu"), (True, "cpu")]  # synth.options に system の options を重ねる
+    rep = json.loads((out / "reading/j1_dn/chunk40/report.json").read_text())
+    assert rep["meta"]["system"]["options"] == {"ref_denoise": True}
+    rep_j1 = json.loads((out / "reading/j1/chunk40/report.json").read_text())
+    assert "options" not in rep_j1["meta"]["system"]
 
 
 def test_run_suite_records_task_errors(tmp_path: Path, fake_synth_module: list[FakeSynth]) -> None:

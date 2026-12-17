@@ -17,8 +17,8 @@
 #   REF        共通の参照音声（既定 /workspace/ref_ja_tsukuyomi.wav。学習中の評価と同じ）
 #   OUT        結果ディレクトリ（既定 /workspace/eval/j1_final_<PKG の名前>）
 #   CONFIG     既定 configs/eval/suites/j1_final.yaml
-#   ONLY       回す項目（空白区切り。speed_cuda reading zeroshot_fleurs zeroshot_gol en_zh）
-#   SYSTEMS    回す system（空白区切り。j1 base_ext public）
+#   ONLY       回す項目（空白かカンマ区切り。ssh 越しはカンマ。speed_cuda reading zeroshot_fleurs zeroshot_gol en_zh）
+#   SYSTEMS    回す system（空白かカンマ区切り。j1 base_ext public）
 #   LIMIT      各項目の件数の上限（動作確認用）
 #   FORCE      1 なら終わった項目も回し直す（既定は done.json のある項目を飛ばす = 再開）
 #   SIM_UNISPEECH_DIR / SIM_WAVLM_ECAPA_CKPT
@@ -69,8 +69,8 @@ fi
 "$PY" -c "import zhconv" 2>/dev/null || echo "note: zhconv が無いので中国語の繁体字・簡体字は揃えない（比較は同じ ASR なので対応ありの差は読める）"
 
 args=(--config "$CONFIG" --out "$OUT")
-[ -n "${ONLY:-}" ] && args+=(--only $ONLY)
-[ -n "${SYSTEMS:-}" ] && args+=(--systems $SYSTEMS)
+[ -n "${ONLY:-}" ] && args+=(--only ${ONLY//,/ })
+[ -n "${SYSTEMS:-}" ] && args+=(--systems ${SYSTEMS//,/ })
 [ -n "${LIMIT:-}" ] && args+=(--limit "$LIMIT")
 [ "${FORCE:-0}" = 1 ] && args+=(--force)
 

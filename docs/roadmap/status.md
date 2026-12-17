@@ -10,11 +10,14 @@
 
 **回収済み（Mac の `~/hojo-vast-runs/j2j4/`）:** J2〜J4 の書き出し（ONNX を含む）・最終 checkpoint・評価結果。
 
-**動いている台:** J2〜J4 に使った RTX 4090（instance 66285592）1 台。
-- 学習データ `/workspace/data/j3`（8.6GB、ja・en・zh の統合 latent）を置いたまま止めずにある。
-- 続けて学習しないなら削除する。
+**動いている台:** 無し。J2〜J5 に使った RTX 4090（66285592）は、データと結果を回収して削除した。
+- 学習データ（`data/j3`: ja・en・zh の統合 latent、`data/p2/merged`: J1 のデータ）は Mac の `~/hojo-vast-runs/data_j3/data/` にある。
+- 続けて学習するときは、新しい台に `tools.vast relay` で送る（Mac 経由、3〜8 MB/s）。
+- これらは復元可能な latent を含むので、公開しない。
 
-**費用:** Vast.ai は累計 約 $45（概算、台帳: docs/costs/ledger.jsonl）。
+**費用:** Vast.ai は累計 $92.26（台帳: docs/costs/ledger.jsonl、`python -m tools.vast ledger show`）。残りの予算は $407.74。
+- 内訳: 前処理 $45.92、J1 $32.17、J2〜J5 $11.04、その他 $3.13。
+- 正確な額は `ledger invoices` で実際の請求から更新する。
 
 ## 完了したこと
 
@@ -63,7 +66,7 @@
 
 ## 環境メモ
 
-- Mac: M4 Max、64GB、ディスク空き約 58GB。Python 環境はリポジトリの `.venv`（`uv sync --group dev`）。
+- Mac: M4 Max、64GB、ディスク空き約 36GB。Python 環境はリポジトリの `.venv`（`uv sync --group dev`）。
 - 公開重み: `~/.cache/huggingface/hub/models--HojoAI--Hojo-TTS-Light-V2/snapshots/5a9774bb89cbcadddb37b85b3ce5b0c111aa2eb3/`
 - Vast.ai: キーは `.env` から `~/.config/vastai/vast_api_key` に設定済み。SSH 鍵は登録済み。操作は label `hojo-v2-` のインスタンスだけ。下り 1Gbps 以上（大量取得は 2Gbps 以上）のホストを選ぶ。
 - Vast での手順: `python -m tools.vast run --session <名前> <id> -- bash scripts/vast_jobs/<job>.sh`（`--session` は id より前）。転送は tar over ssh（rsync は案内文で壊れる）。

@@ -143,3 +143,26 @@
 {"dest": "/Users/s19447/hojo-vast-runs/j2j4", "event": "pull", "exp_id": "p4replay", "instance_id": 66285592, "paths": ["export/j4_stop_step15000", "runs/j4_stop/final", "runs/j4_stop/eval_reading.jsonl", "runs/j4_stop/metrics.jsonl", "runs/j4_stop/train.log", "runs/j3_replay/eval_reading.jsonl", "runs/j3_replay/train.log", "runs/j2_replay/eval_reading.jsonl", "runs/j2_replay/train.log", "eval/j1_final_j4_stop_step15000", "eval/j1_final_j3_replay_step30000", "eval/j1_final_j2_replay_step30000", "eval/j2_zeroshot", "eval/j3_enref", "eval/j3_zhref", "eval/j4_enref", "eval/j4_zhref", "eval/j4_thrA", "eval/j4_thrB"], "ts": "2026-12-17T08:15:17+00:00", "v": 1}
 {"bytes": 10240, "dst": "/workspace", "dst_instance": 66285592, "event": "relay", "seconds": 1.9, "src": "/private/tmp/claude-1518468357/s/561026675884/scratchpad/mkcfg3.py", "src_instance": null, "ts": "2026-12-17T08:30:01+00:00", "v": 1}
 {"dest": "/Users/s19447/hojo-vast-runs/j2j4", "event": "pull", "exp_id": "p4replay", "instance_id": 66285592, "paths": ["runs/j5_floor/eval_reading.jsonl", "runs/j5_floor/train.log", "runs/j5_floor/final/eval_step10000", "eval/j5_A", "eval/j5_B", "eval/j5_C"], "ts": "2026-12-17T09:52:44+00:00", "v": 1}
+{"dest": "/Users/s19447/hojo-vast-runs/data_j3", "event": "pull", "exp_id": "p4replay", "instance_id": 66285592, "paths": ["data/j3", "data/p2/merged"], "ts": "2026-12-17T10:05:31+00:00", "v": 1}
+{"dph_total": 0.4764444444444444, "elapsed_h": 13.388, "event": "cost", "exp_id": "p4replay", "instance_id": 66285592, "source": "snapshot", "status": "running", "ts": "2026-12-17T10:05:50+00:00", "usd": 6.3789, "v": 1}
+{"event": "destroy", "exp_id": "p4replay", "instance_id": 66285592, "ts": "2026-12-17T10:05:51+00:00", "v": 1}
+{"event": "cost", "exp_id": "p1smoke", "instance_id": 66186522, "source": "invoice", "ts": "2026-12-17T10:05:56+00:00", "usd": 0.101, "v": 1}
+{"event": "cost", "exp_id": "p1smoke", "instance_id": 66188380, "source": "invoice", "ts": "2026-12-17T10:05:56+00:00", "usd": 0.889, "v": 1}
+{"event": "cost", "exp_id": "p2ingest", "instance_id": 66217713, "source": "invoice", "ts": "2026-12-17T10:05:56+00:00", "usd": 4.709, "v": 1}
+{"event": "cost", "exp_id": "p2ingest", "instance_id": 66217714, "source": "invoice", "ts": "2026-12-17T10:05:56+00:00", "usd": 1.405, "v": 1}
+{"event": "cost", "exp_id": "p2ingest", "instance_id": 66217715, "source": "invoice", "ts": "2026-12-17T10:05:56+00:00", "usd": 4.038, "v": 1}
+{"event": "cost", "exp_id": "p2ingest", "instance_id": 66217716, "source": "invoice", "ts": "2026-12-17T10:05:56+00:00", "usd": 1.664, "v": 1}
+{"event": "cost", "exp_id": "p2ingest", "instance_id": 66217726, "source": "invoice", "ts": "2026-12-17T10:05:56+00:00", "usd": 19.764, "v": 1}
+{"event": "cost", "exp_id": "p2ingest", "instance_id": 66217727, "source": "invoice", "ts": "2026-12-17T10:05:56+00:00", "usd": 1.254, "v": 1}
+{"event": "cost", "exp_id": "p2ingest", "instance_id": 66220756, "source": "invoice", "ts": "2026-12-17T10:05:56+00:00", "usd": 2.975, "v": 1}
+{"event": "cost", "exp_id": "p2ingest", "instance_id": 66220757, "source": "invoice", "ts": "2026-12-17T10:05:56+00:00", "usd": 3.919, "v": 1}
+{"event": "cost", "exp_id": "p2ingest", "instance_id": 66220758, "source": "invoice", "ts": "2026-12-17T10:05:56+00:00", "usd": 6.188, "v": 1}
+{"event": "cost", "exp_id": "p2j1", "instance_id": 66223651, "source": "invoice", "ts": "2026-12-17T10:05:56+00:00", "usd": 32.169, "v": 1}
+{"event": "cost", "exp_id": "p2k10", "instance_id": 66241976, "source": "invoice", "ts": "2026-12-17T10:05:56+00:00", "usd": 0.304, "v": 1}
+{"event": "cost", "exp_id": "p2k10", "instance_id": 66246542, "source": "invoice", "ts": "2026-12-17T10:05:56+00:00", "usd": 1.442, "v": 1}
+{"event": "cost", "exp_id": "p4replay", "instance_id": 66285592, "source": "invoice", "ts": "2026-12-17T10:05:56+00:00", "usd": 6.412, "v": 1}
+{"event": "cost", "exp_id": "p4replay", "instance_id": 66285594, "source": "invoice", "ts": "2026-12-17T10:05:56+00:00", "usd": 1.471, "v": 1}
+{"event": "cost", "exp_id": "p4replay", "instance_id": 66285605, "source": "invoice", "ts": "2026-12-17T10:05:56+00:00", "usd": 1.23, "v": 1}
+{"event": "cost", "exp_id": "p4replay", "instance_id": 66285613, "source": "invoice", "ts": "2026-12-17T10:05:56+00:00", "usd": 0.213, "v": 1}
+{"event": "cost", "exp_id": "p4replay", "instance_id": 66302146, "source": "invoice", "ts": "2026-12-17T10:05:56+00:00", "usd": 0.676, "v": 1}
+{"event": "cost", "exp_id": "diag", "instance_id": 66339594, "source": "invoice", "ts": "2026-12-17T10:05:56+00:00", "usd": 0.393, "v": 1}

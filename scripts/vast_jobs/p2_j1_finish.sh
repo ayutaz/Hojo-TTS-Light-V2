@@ -9,6 +9,8 @@
 set -euo pipefail
 
 RUN="${RUN:-/workspace/runs/j1_prod}"
+# BASE_PKG: 学習しない部分（config・tokenizer・VAE・凍結スカラー）を取る土台。p2_prep.sh の拡張パッケージが無い台では、
+# 同じ拡張 tokenizer の書き出し（例: /workspace/export/j1_prod_step120000）でよい（J2 で使用）。
 BASE_PKG="${BASE_PKG:-/root/.cache/hojo_jp/packages/hojo-v2-92d903c8-kana-related-s0}"
 EXPORT_ROOT="${EXPORT_ROOT:-/workspace/export}"
 export HOJO_TTS_HF_DIR="${HOJO_TTS_HF_DIR:-/workspace/ckpt/Hojo-TTS-Light-V2}"

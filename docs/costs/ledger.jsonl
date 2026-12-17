@@ -100,3 +100,20 @@
 {"bytes": 10240, "dst": "/workspace", "dst_instance": 66223651, "event": "relay", "seconds": 1.7, "src": "/private/tmp/claude-1518468357/s/561026675884/scratchpad/rt_ref.py", "src_instance": null, "ts": "2026-12-16T22:28:01+00:00", "v": 1}
 {"bytes": 10240, "dst": "/workspace", "dst_instance": 66223651, "event": "relay", "seconds": 1.6, "src": "/private/tmp/claude-1518468357/s/561026675884/scratchpad/rt_ref.py", "src_instance": null, "ts": "2026-12-16T22:28:31+00:00", "v": 1}
 {"bytes": 10240, "dst": "/workspace", "dst_instance": 66223651, "event": "relay", "seconds": 1.7, "src": "/private/tmp/claude-1518468357/s/561026675884/scratchpad/cross.py", "src_instance": null, "ts": "2026-12-16T22:29:20+00:00", "v": 1}
+{"dph_total": 0.6711111111111112, "elapsed_h": 1.866, "event": "cost", "exp_id": "p4replay", "instance_id": 66285613, "source": "snapshot", "status": "created", "ts": "2026-12-16T22:34:39+00:00", "usd": 1.2522, "v": 1}
+{"event": "destroy", "exp_id": "p4replay", "instance_id": 66285613, "ts": "2026-12-16T22:34:40+00:00", "v": 1}
+{"disk_gb": 120.0, "dph_total": 0.4822222222222222, "estimate_usd": 2.3979, "event": "create", "exp_id": "p4replay", "gpu": "RTX 4090", "image": "pytorch/pytorch:2.7.1-cuda12.8-cudnn9-devel", "instance_id": 66302146, "label": "hojo-v2-p4replay-max4h", "max_hours": 4.0, "num_gpus": 1, "offer_id": 66174795, "on_timeout": "destroy", "storage_gb_month": 0.3333333333333333, "ts": "2026-12-16T22:34:50+00:00", "v": 1}
+{"bytes": 277938309, "dst": "/workspace/data/p4", "dst_instance": 66285592, "event": "relay", "seconds": 88.6, "src": "/workspace/data/p4/emilia_yodas_en", "src_instance": 66285605, "ts": "2026-12-16T22:36:13+00:00", "v": 1}
+{"dph_total": 0.6333333333333333, "elapsed_h": 1.893, "event": "cost", "exp_id": "p4replay", "instance_id": 66285605, "source": "snapshot", "status": "running", "ts": "2026-12-16T22:36:14+00:00", "usd": 1.1992, "v": 1}
+{"event": "destroy", "exp_id": "p4replay", "instance_id": 66285605, "ts": "2026-12-16T22:36:15+00:00", "v": 1}
+{"dest": "/Users/s19447/hojo-vast-runs/p2j1", "event": "pull", "exp_id": "p2j1", "instance_id": 66223651, "paths": ["export/j1_prod_step120000", "runs/j1_prod/final", "runs/j1_prod/eval_reading.jsonl", "runs/j1_prod/metrics.jsonl", "runs/j1_prod/train.log", "runs/j1_prod/config.yaml", "runs/j1_prod/job_config.yaml"], "ts": "2026-12-16T22:40:30+00:00", "v": 1}
+{"event": "extend", "exp_id": "p2j1", "instance_id": 66223651, "max_hours": 34.0, "ts": "2026-12-16T22:59:41+00:00", "v": 1}
+{"dest": "/Users/s19447/hojo-vast-runs/p2j1", "event": "pull", "exp_id": "p2j1", "instance_id": 66223651, "paths": ["eval/j1_final_j1_prod_step120000"], "ts": "2026-12-16T22:59:51+00:00", "v": 1}
+{"event": "extend", "exp_id": "p4replay", "instance_id": 66285592, "max_hours": 16.0, "ts": "2026-12-16T23:30:40+00:00", "v": 1}
+{"event": "extend", "exp_id": "p4replay", "instance_id": 66285594, "max_hours": 7.0, "ts": "2026-12-16T23:30:47+00:00", "v": 1}
+{"bytes": 257813370, "dst": "/workspace/data/p4", "dst_instance": 66285592, "event": "relay", "seconds": 49.3, "src": "/workspace/data/p4/aishell3_zh", "src_instance": 66285594, "ts": "2026-12-16T23:36:09+00:00", "v": 1}
+{"dph_total": 0.4822222222222222, "elapsed_h": 2.893, "event": "cost", "exp_id": "p4replay", "instance_id": 66285594, "source": "snapshot", "status": "running", "ts": "2026-12-16T23:36:10+00:00", "usd": 1.3953, "v": 1}
+{"event": "destroy", "exp_id": "p4replay", "instance_id": 66285594, "ts": "2026-12-16T23:36:11+00:00", "v": 1}
+{"bytes": 133947862, "dst": "/workspace/data/p4", "dst_instance": 66285592, "event": "relay", "seconds": 97.4, "src": "/workspace/data/p4/emilia_yodas_zh", "src_instance": 66302146, "ts": "2026-12-16T23:54:29+00:00", "v": 1}
+{"dph_total": 0.4822222222222222, "elapsed_h": 1.328, "event": "cost", "exp_id": "p4replay", "instance_id": 66302146, "source": "snapshot", "status": "running", "ts": "2026-12-16T23:54:30+00:00", "usd": 0.6403, "v": 1}
+{"event": "destroy", "exp_id": "p4replay", "instance_id": 66302146, "ts": "2026-12-16T23:54:31+00:00", "v": 1}

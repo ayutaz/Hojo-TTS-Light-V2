@@ -140,7 +140,15 @@ J1（日本語 SFT、120k step）のあとに、論文 §2.5 の Stop-Aware GROW
   - 緩和: p_ins は C（前半がほぼ一致）のときだけ立つ。t_end はエネルギーとの min で、幻覚の単語に引きずられにくい。そもそも長い無音のあとの幻覚は、長い無音そのものが悪い候補なので、罰しても大きくは外れない。
   - 確かめ方: `<run>/rl_rollouts.jsonl` で `hypothesis`・`i_tail`・`p_ins`・`stop_reason` を見る。幻覚が多ければ、`asr.word_timestamps` を残したまま `reward.lambda_ins` を下げるか、非自己回帰の ASR（parakeet、ReazonSpeech NeMo）を足す（未実装）。
 
-## 5. 計算量と H100 での所要時間（未計測の見積もり）
+## 5. 計算量と H100 での所要時間
+
+**実測（2026-12-17、H100 SXM、J1 から）**
+
+- batch 8（64 候補を 1 度に）と batch 4 × 勾配累積 2 は、学習の forward で 80GB を超えた。teacher-forced の DiT の fp32 の forward（`hojo_jp/rl/forward.py` → `losses._predict_fp32`）が大きい。
+- **batch 2 × 勾配累積 4**（1 更新 64 候補のまま）で、1 step 約 11 秒（8〜15 秒）。1,500 step で約 4.6 時間。
+
+以下は着手前の見積もり（参考）。
+
 
 smoke の `loss/rollout_s`・`loss/asr_s`・`loss/reward_s`・`step_time_s` で測って、この節を直すこと。
 
@@ -235,6 +243,17 @@ env RUN_NAME=rl_grow_only DATA_DIR=/workspace/data/p2/merged INIT=... \
 - Mac には GPU が無いので、faster-whisper の GPU 動作、bf16 autocast、H100 での速度とメモリは未確認。H100 の smoke で確かめる。
 
 ## 9. 既知の制約
+
+### 9.1 負の重みの発散（2026-12-17、run `rl_grow`）
+
+- 最初の本番（`adv_clip` 3、`beta_w2` 1）は、step 440 前後から崩れた。
+  - `loss/grow` -2 → -7、`loss/fm` 0.6〜1.2 → 7、勾配ノルム 11。
+  - 崩れる前の step 250 の quick 評価は D 案の読み CER 10.6% だった。
+- 原因: 負の重みの候補は、FM の誤差を**増やす**向きに押される。`-λ|w| ||v-u||² + β ||v-v_ref||²` は、`λ|w| < β` のときしか下に有界でない。`adv_clip` 3 では、重みが β=1 を超えられる。
+- 対処: `neg_weight_cap: 0.5` を足した（`hojo_jp/rl/loss.py`）。負の重みを -0.5 で止める。`λ_grow × cap ≥ β_W2` の設定は、読み込みのときに拒む。正の重みは `adv_clip` のまま。
+- run `rl_grow2` で J1 からやり直した。
+- 見張り: `loss/fm` が 2 を超え続ける、または `loss/grow` が大きく負に振れたら、止める。
+
 
 - 参照音声の波形は使わない（latent と ECAPA から組む）。SIM の参照は事前計算の ECAPA で、生成側は VAE 復号音声なので絶対値に差がある（グループ内の z では打ち消される）。
 - DDP は `enable_rl_forward` で勾配が同期する経路を用意したが、未検証。1 GPU で回す。

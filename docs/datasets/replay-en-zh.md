@@ -201,6 +201,18 @@ python -m tools.vast run --session p4-zh <idB> -- env SOURCES="aishell3_zh emili
 - 学習（4 節）は、4090 で約 2.5 時間。$1〜1.3。
 - 前処理・統合・学習を合わせて、**$4 前後**になる（予算 $500 のうち）。
 
+### 3.3 実績（2026-12-17）
+
+| 設定 | 入力 | 採用 | 採用率（時間） | 主な不採用 | 台・所要 |
+|---|---:|---:|---:|---|---|
+| `p4_emilia_yodas_en` | 60.0 h | 48.1 h | 80% | ASR 不一致 1,835 | 4090、16 分（取得の途中切断を Range で再開、17 回） |
+| `p4_libritts_r_en` | 53.5 h | 46.4 h | 87% | ASR 不一致 998 | 4090、27 分 |
+| `p4_aishell3_zh` | 85.6 h | 39.4 h | 46% | ASR 不一致 21,822、低 SNR 12,957 | 4090、53 分（取得は OpenSLR の EU ミラー `openslr.elda.org`、本家は 1 MB/s） |
+| `p4_emilia_yodas_zh` | 43.2 h | 23.1 h | 53% | ASR 不一致 5,633、長すぎ 707 | 4090 |
+
+- AISHELL-3 の不採用が見込みより多い。収録はきれいなので、ASR 不一致には Whisper の繁体字の出力が混ざっている疑いがある（`zhconv` を入れていない）。低 SNR の判定も、無音の短い区間で厳しく出ている可能性がある。replay の量としては足りるので、作り直していない。
+- J2 の最初の run は、Emilia-YODAS/ZH が届く前に始めた（中国語は AISHELL-3 のみ。混合で 1.55 倍に繰り返す）。
+
 ## 4. 統合と学習
 
 ### 4.1 統合（`docs/datasets/merge.md`）
@@ -224,6 +236,10 @@ python -m hojo_jp.data.merge check /workspace/data/j2         # by_language の 
 - ハードリンクは、同じファイルシステムの中でしか張れない（`/workspace` の下に置く）。
 - J1 の統合済みディレクトリが残っていない場合は、J1 と同じ入力（`/workspace/data/p2/<ソース>`）を並べる。このときは、Mecari の往復（merge.md の 4 節）をやり直す。英中の行は、export に出ない。
 - 後処理をやり直すと、日本語の split が J1 とずれることがある（英中の話者が加わるため）。学習中の評価は外部の固定セット（`hojo_ja_cat_v1_D.json`）なので、影響は小さい。
+
+ジョブ: `scripts/vast_jobs/p4_j2_train.sh`（統合 → 後処理 → check → 学習。`summary.json` がある英中の出力だけを入れる）。
+
+- **RTX 4090 では batch 16 がメモリ不足になる**（J1 は H100 で回していた）。`BATCH=8 EXTRA_OVERRIDES=optim.grad_accum_steps=2` で 18GB、1 step 約 0.2 秒。
 
 ### 4.2 混ぜ方（`configs/train/j2_replay.yaml`）
 

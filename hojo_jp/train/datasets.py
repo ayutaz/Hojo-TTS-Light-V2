@@ -316,6 +316,7 @@ class PrecomputedTtsDataset(Dataset[dict[str, Any]]):
         ref_fallback: str = "drop",
         seed: int = 0,
         source_key: str = "source",
+        exclude_sources: Sequence[str] = (),
     ) -> None:
         if pad_mode not in ("silence", "floor"):
             raise ValueError("pad_mode must be 'silence' or 'floor'")
@@ -339,6 +340,9 @@ class PrecomputedTtsDataset(Dataset[dict[str, Any]]):
             else np.asarray(silence_latent, dtype=np.float32).reshape(1, LATENT_DIM)
         )
         self.seed = int(seed)
+        # Rows whose ``source`` (the dataset name, not ``source_key``) is listed here are never
+        # used, whatever their split: e.g. a corpus whose terms do not allow the released model.
+        self.exclude_sources = frozenset(str(s) for s in exclude_sources or ())
         self.stats = DatasetStats()
 
         examples: list[Example] = []
@@ -399,6 +403,8 @@ class PrecomputedTtsDataset(Dataset[dict[str, Any]]):
         self, row: Mapping[str, Any], split: str | None, min_frames: int, max_frames: int
     ) -> str | None:
         uid = _uid(row)
+        if self.exclude_sources and str(row.get("source")) in self.exclude_sources:
+            return f"excluded_source:{row.get('source')}"
         if row.get("excluded"):
             return f"excluded:{row['excluded']}"
         if split is not None and row.get("split") != split:
@@ -759,6 +765,7 @@ def build_train_data(
     source_key: str = "source",
     samples_per_epoch: int | None = None,
     source_weight_unit: str = "utterances",
+    exclude_sources: Sequence[str] | None = None,
 ) -> TrainData:
     """Data factory for ``data.target`` (see the module docstring).
 
@@ -772,6 +779,8 @@ def build_train_data(
     (normalised; every source in the data needs a weight, 0 drops it). ``null`` = no mixing.
     ``samples_per_epoch``: utterances drawn per epoch when mixing (default: kept utterances).
     ``source_weight_unit``: ``utterances`` or ``hours`` (module doc).
+    ``exclude_sources``: dataset names (the row's ``source``) never used, whatever the split
+    (e.g. ``[jsut]``). Applied before mixing, so ``source_weights`` need not name them.
     """
     from hojo_jp.train.model_builder import (
         HOJO_VAE_SHA256,
@@ -840,6 +849,7 @@ def build_train_data(
         ref_fallback=ref_fallback,
         seed=seed,
         source_key=source_key,
+        exclude_sources=exclude_sources or (),
     )
     lengths = ds.lengths()
     mixer = make_source_mixer(

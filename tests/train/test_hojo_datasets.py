@@ -128,6 +128,28 @@ def test_filtering_split_length_and_partner(tiny: Path) -> None:
     assert "u5" in {e.uid for e in ds_self.examples}
 
 
+def test_exclude_sources_drops_a_corpus_in_every_split(tiny: Path) -> None:
+    rows = _rows(tiny)
+    for r in rows:
+        r["source"] = "jsut" if r["utt_id"] in ("u2", "u6") else "gol"
+    ds = PrecomputedTtsDataset(
+        rows,
+        ShardStore(tiny / "latents"),
+        ShardStore(tiny / "speaker"),
+        CharTokenizer(),
+        spec=SPEC,
+        max_seq_len=512,
+        max_target_frames=60,
+        max_ref_frames=40,
+        min_ref_frames=4,
+        seed=3,
+        exclude_sources=["jsut"],
+    )
+    assert {ex.uid for ex in ds.examples} == {"u0", "u1", "u3", "u4"}
+    assert ds.stats.excluded["excluded_source:jsut"] == 2  # u2 (train) and u6 (val)
+    assert "jsut" not in ds.stats.sources
+
+
 def test_reference_is_other_utterance_same_cluster_and_redrawn(tiny: Path) -> None:
     ds = _dataset(tiny)
     by_uid = {ex.uid: i for i, ex in enumerate(ds.examples)}

@@ -251,3 +251,28 @@ def test_j5_floor_config() -> None:
     assert kw["silence_latent"] == "auto"
     assert cfg.model.kwargs["hf_dir"] == kw["hf_dir"] and "j4_stop" in str(kw["hf_dir"])
     assert cfg.scheduler.total_steps == cfg.run.max_steps == 10000
+
+
+@pytest.mark.parametrize(
+    ("name", "orig", "extra_excluded"),
+    [
+        ("nj1_prod", "j1_prod", {"libritts_r", "emilia_yodas_en", "aishell3", "emilia_yodas_zh"}),
+        ("nj2_replay", "j2_replay", {"emilia_yodas_zh"}),
+        ("nj3_replay", "j3_replay", set()),
+        ("nj4_stop", "j4_stop", set()),
+    ],
+)
+def test_no_jsut_configs_follow_the_j_lineage(name: str, orig: str, extra_excluded: set) -> None:
+    """NJ1-NJ4 are J1-J4 without JSUT: same recipe, the previous NJ stage as the start."""
+    cfg = load_config(REPO / "configs" / "train" / f"{name}.yaml", ["data.kwargs.data_dir=/x"])
+    ref = load_config(REPO / "configs" / "train" / f"{orig}.yaml", ["data.kwargs.data_dir=/x"])
+    kw, rkw = cfg.data.kwargs, ref.data.kwargs
+    assert set(kw["exclude_sources"]) == {"jsut"} | extra_excluded
+    for key in ("pad_silence_frames", "silence_latent", "source_weights", "source_key", "style"):
+        assert kw.get(key) == rkw.get(key), key
+    assert cfg.optim.lr == ref.optim.lr and cfg.run.seed == ref.run.seed
+    assert cfg.scheduler.total_steps == ref.scheduler.total_steps == cfg.run.max_steps
+    assert cfg.model.kwargs["hf_dir"] == kw["hf_dir"]
+    if name != "nj1_prod":
+        assert "/export/nj" in str(kw["hf_dir"])
+    assert cfg.checkpoint.every == ref.checkpoint.every

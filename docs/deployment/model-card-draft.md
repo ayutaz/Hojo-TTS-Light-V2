@@ -26,7 +26,7 @@ tags:
 > **English summary.** A community continued-training of the public [HojoAI/Hojo-TTS-Light-V2](https://huggingface.co/HojoAI/Hojo-TTS-Light-V2) weights for Japanese. It is **not** an official HojoAI release.
 > The tokenizer is extended with 43 kana, and Japanese input must first be converted to a katakana + accent notation ("D-style") with the Mecari frontend.
 > Japanese reading CER is 4.0% on our 120-sentence set (83.1% before training). English and Mandarin are much worse than the original model (WER ~20% / CER 17% vs. 0.2% / 0.3%).
-> Recommended inference: 40-character chunking, `stop_threshold` 0.3 (the upstream default), and reference denoising for unknown recordings. Use only voices you are authorized to clone.
+> Recommended inference: language-aware chunking (`chunk_max_chars: auto`: Japanese 40 chars, Chinese 10 chars, English 30 letters split at word boundaries), `stop_threshold` 0.3 (the upstream default), and reference denoising for unknown recordings. Use only voices you are authorized to clone.
 
 公開重み（HojoAI/Hojo-TTS-Light-V2）から、日本語を話せるように継続学習したモデルである。HojoAI の公式の配布物ではない。
 
@@ -80,7 +80,7 @@ tags:
 
 | 設定 | 推奨 | 理由 |
 |---|---|---|
-| 分割 | 40 字ごとに分けて合成し、つなぐ | 20 秒を超える発話を学習していない。分けないと長い文で止まらないことがある |
+| 分割 | `chunk_max_chars: auto`。日本語は 40 字、中国語は 10 字（句の末尾に `。`）、英語は 30 字（単語の切れ目でも分ける）で分けて合成し、つなぐ | 20 秒を超える発話を学習していない。英中は長い句の後半を読み落としやすい。短く分けると、英中も公開重みにほぼ並ぶ（3.4 節、EXP-013） |
 | `stop_threshold` | 0.3（上流の既定） | 0.8 にすると、学習で聞いた声の日本語は良くなる（5.1% → 4.0%）。ただし、未学習の話者で止まらない失敗が 7.0% から 58.9% に増える（EXP-012） |
 | 参照の雑音除去（`ref_denoise`） | 未知の録音（スタジオ録音でないもの）を参照にするときは使う | 参照に背景雑音があると、止まらずに生成を続ける。雑音を除くと直る（4.2 節） |
 | 参照の言語 | 合成する文と同じ言語の話者 | 日本語話者の声で英語を読ませると崩れやすい（5 節） |
@@ -109,7 +109,7 @@ synth = hojo_torch.create(
     model_dir="<このリポジトリをダウンロードした場所>",
     reference_audio="ref.wav",
     stop_threshold=0.3,
-    chunk_max_chars=40,   # 40 字分割
+    chunk_max_chars="auto",  # 言語に合わせて分ける（日本語 40 字・中国語 10 字・英語 30 字）
     ref_denoise=True,     # 未知の録音を参照にするとき（要 noisereduce、eval extra）
 )
 wav = synth(text)  # 24 kHz
@@ -165,6 +165,15 @@ wav = synth(text)  # 24 kHz
 
 ### 3.4 英語・中国語（自作、英 41 文・中 35 文）
 
+**推奨設定（`chunk_max_chars: auto`）での値**（EXP-013。中国語は ASR の出力を簡体字にそろえて採点）:
+
+| 参照 | 指標 | 公開重み（seed 42 / 43） | J4 auto（seed 42 / 43） |
+|---|---|---|---|
+| 同じ言語の話者 | 英 WER | 0.2% / 0.2% | 0.9% / 2.4% |
+| 同じ言語の話者 | 中 CER | 1.1% / 0.7% | 1.7% / 0.9% |
+
+**分割しないときの値**（EXP-011）:
+
 | 参照 | 指標 | 公開重み | J4（0.3） | J4（0.8） | J4（0.8）の止まらなかった文 | J4（0.8）の止まった文の誤り率 |
 |---|---|---:|---:|---:|---:|---:|
 | 同じ言語の話者 | 英 WER | 0.2% | 20.8% | 19.8% | 18/41 | 2.8% |
@@ -173,7 +182,8 @@ wav = synth(text)  # 24 kHz
 | 日本語の話者 | 中 CER | 0.9% | 28.6% | — | — | — |
 
 - 「同じ言語の話者」の参照は、学習データの中の 1 発話（LibriTTS-R・AISHELL-3）。未学習の話者の評価ではない。
-- 止まった文の誤り率は低く、話す力はほぼ戻っている。残る問題は止める位置（英語は文の途中の間で止まりやすく、中国語は言い終えた後に止まりにくい）。
+- 分割しないと、英語は長い句の後半を読み落とし、中国語は言い終えた後に止まりにくい。句と単語の切れ目で短く分けると、どちらも直る（EXP-013）。
+- 英語の単語の切れ目の規則は、この評価の英文の一部を見て決めた。ほかの英文での値は未確認。
 - 英中の値に信頼区間は付けていない（記録に無い）。
 
 ### 3.5 速さ（J1 で測った値）
@@ -191,7 +201,10 @@ wav = synth(text)  # 24 kHz
 
 ## 4. 制限
 
-1. **英語・中国語は元より大きく劣化している。** 同じ言語の参照で英 WER 約 20%・中 CER 17%（公開重みは 0.2%・0.3%）。英語・中国語が目的なら、元のモデルを使う。
+1. **英語・中国語は、分割しないと大きく劣化する。**
+   - 同じ言語の参照で、分割しないと英 WER 約 20%・中 CER 17%。
+   - `chunk_max_chars: auto` で短く分けると、英 0.9〜2.4%・中 0.9〜1.7% になる。公開重みは 0.2%・0.7〜1.1%。
+   - 評価文は英 41・中 35 文と少ない。
 2. **言語をまたいだ参照に弱い。** 日本語話者の声で英語を読ませると、英 WER 55.3%。言語をまたいだ参照は学習で見ていない。
 3. **雑音のある参照では止まらない。** 参照に背景雑音があると、文を言い終えた後も小さな声で生成を続ける（FLEURS で停止の失敗 81%）。定常雑音の除去（`ref_denoise`）で 7% まで下がる。音楽や人の声のような非定常の雑音には、推論側の除去が効かない可能性がある（未検証）。
 4. **長い文は分割が前提。** 20 秒を超える発話を学習していない。

@@ -219,7 +219,9 @@ def _finish_clause(text: str, pauses: frozenset[str], clause_end: str) -> str:
     if clause_end == "keep":
         return body + trail
     if clause_end == "period":
-        return body + symbols.DEFAULT_FINAL_MARK
+        # 英語など（最後の文字が ASCII）は "."、それ以外（日本語・中国語）は "。"
+        last = body[-1:]
+        return body + ("." if last.isascii() and last.isalnum() else symbols.DEFAULT_FINAL_MARK)
     return body
 
 
@@ -283,7 +285,8 @@ def split_text(
                 pieces.append((clause, "sentence"))
     flush_whole()
 
-    chunks = [TextChunk(t, b, count_chars(t)) for t, b in pieces if t.strip()]
+    # 句や文の頭の空白（英語の ", because" の後など）は落とす
+    chunks = [TextChunk(t.lstrip(), b, count_chars(t)) for t, b in pieces if t.strip()]
     if not chunks:
         return [TextChunk(text, "end", total)]
     last = chunks[-1]

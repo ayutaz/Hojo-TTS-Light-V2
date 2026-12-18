@@ -353,3 +353,17 @@ def test_factories_reject_bad_chunk_options(tmp_path: Path) -> None:
         hojo_torch.create(model_dir=str(tmp_path), chunk_max_chars=40, chunk_clause_end="x")
     with pytest.raises(ValueError):
         hojo_onnx.create(model_dir=str(tmp_path), chunk_max_chars=40, chunk_text_format="x")
+
+
+def test_period_clause_end_follows_the_script() -> None:
+    en = split_text(
+        "Please remember to bring your umbrella, because it might rain this afternoon.",
+        40,
+        clause_end="period",
+    )
+    assert [c.text for c in en] == [
+        "Please remember to bring your umbrella.",
+        "because it might rain this afternoon.",
+    ]
+    zh = split_text("今天天气很好，我们一起去公园散步吧。", 10, clause_end="period")
+    assert [c.text for c in zh] == ["今天天气很好。", "我们一起去公园散步吧。"]

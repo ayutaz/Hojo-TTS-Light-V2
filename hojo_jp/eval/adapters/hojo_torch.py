@@ -270,6 +270,7 @@ def create(
     chunk_clause_gap_s: float = DEFAULT_CLAUSE_GAP_S,
     chunk_clause_end: str = "none",
     chunk_text_format: str = "auto",
+    chunk_split_words: bool = False,
     ref_denoise: bool = False,
     quiet_stop: bool | dict[str, Any] | None = None,
 ) -> HojoTorchSynthesizer:
@@ -297,6 +298,8 @@ def create(
         chunk_sentence_gap_s / chunk_clause_gap_s: 文 / 句の切れ目に挟む無音（秒）。
         chunk_clause_end: 句の切れ目で切った塊の末尾。``none``（既定）/ ``period`` / ``keep``。
         chunk_text_format: ``auto``（既定。D 案の記号で判定）/ ``D`` / ``raw``。
+        chunk_split_words: 生テキストで、句の切れ目が無く上限を超える句を単語の切れ目でも
+            分ける（英語の長い句。既定 ``False``）。
         ref_denoise: 参照音声に雑音除去（noisereduce の定常雑音モード、EXP-009）をかけてから
             使う（既定 ``False``）。背景雑音のある未知の録音を参照にするときは有効にする。結果は
             ``~/.cache/hojo_jp/ref_denoise``（``$HOJO_JP_REF_DENOISE_CACHE``）に残す。
@@ -312,6 +315,7 @@ def create(
         clause_gap_s=chunk_clause_gap_s,
         clause_end=chunk_clause_end,
         text_format=chunk_text_format,
+        split_words=chunk_split_words,
     )
     _common.check_choice("device", device, DEVICES)
     _common.check_choice("dtype", dtype, DTYPES)

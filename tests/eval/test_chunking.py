@@ -367,3 +367,26 @@ def test_period_clause_end_follows_the_script() -> None:
     ]
     zh = split_text("今天天气很好，我们一起去公园散步吧。", 10, clause_end="period")
     assert [c.text for c in zh] == ["今天天气很好。", "我们一起去公园散步吧。"]
+
+
+def test_split_words_breaks_long_english_clauses_at_natural_points() -> None:
+    def texts(t: str, n: int) -> list[str]:
+        return [c.text for c in split_text(t, n, clause_end="period", split_words=True)]
+
+    assert texts("We walked along the beach until the sun disappeared behind the hills.", 40) == [
+        "We walked along the beach.",
+        "until the sun disappeared behind the hills.",
+    ]
+    assert (
+        texts("The children laughed as the little dog chased its tail around the garden.", 40)[0]
+        == "The children laughed."
+    )
+    # 既定（split_words=False）は句の切れ目でしか分けない
+    long = "We walked along the beach until the sun disappeared behind the hills."
+    assert [c.text for c in split_text(long, 40)] == [long]
+    # D 案（空白が無い）は単語で分けない
+    d = "マ'ドオ/アケル'ト|ツメタイ'/カゼガ/ヘヤ'ニ/ハ'イッテキタ。"
+    assert [c.text for c in split_text(d, 8, split_words=True)] == [
+        "マ'ドオ/アケル'ト",
+        "ツメタイ'/カゼガ/ヘヤ'ニ/ハ'イッテキタ。",
+    ]

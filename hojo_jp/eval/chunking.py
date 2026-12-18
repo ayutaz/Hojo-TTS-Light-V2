@@ -90,6 +90,7 @@ class ChunkConfig:
     clause_gap_s: float = DEFAULT_CLAUSE_GAP_S
     clause_end: ClauseEnd = "none"
     text_format: TextFormat = "auto"
+    split_words: bool = False  # 生テキストで、上限を超える句を単語の切れ目（空白）でも分ける
 
     def __post_init__(self) -> None:
         if isinstance(self.max_chars, bool) or int(self.max_chars) < 1:
@@ -108,6 +109,7 @@ class ChunkConfig:
             "chunk_clause_gap_s": float(self.clause_gap_s),
             "chunk_clause_end": self.clause_end,
             "chunk_text_format": self.text_format,
+            "chunk_split_words": bool(self.split_words),
         }
 
 
@@ -118,6 +120,7 @@ def make_chunk_config(
     clause_gap_s: float = DEFAULT_CLAUSE_GAP_S,
     clause_end: str = "none",
     text_format: str = "auto",
+    split_words: bool = False,
 ) -> ChunkConfig | None:
     """``max_chars`` が ``None``（または 0 以下）なら ``None``（分割しない）。"""
     if max_chars is None or int(max_chars) <= 0:
@@ -128,6 +131,7 @@ def make_chunk_config(
         clause_gap_s=float(clause_gap_s),
         clause_end=clause_end,  # type: ignore[arg-type]  # validated in __post_init__
         text_format=text_format,  # type: ignore[arg-type]
+        split_words=bool(split_words),
     )
 
 
@@ -225,6 +229,69 @@ def _finish_clause(text: str, pauses: frozenset[str], clause_end: str) -> str:
     return body
 
 
+#: 英語でこの語の直後では切らない（冠詞・前置詞・接続詞・所有格など、後ろの語と結びつく語）。
+NO_BREAK_AFTER: frozenset[str] = frozenset(
+    "a an the to of in on at by for from with into onto about over under and or but nor "
+    "so as than that which who whose my your his her its our their this these those "
+    "is are was were be been will would can could should may might must has have had "
+    "not very more most some any each every no "
+    "along across through behind between toward towards around near after before "
+    "until because when while if since though although where whereas unless".split()
+)
+
+
+#: 英語でこの語の前は切りやすい（従属接続詞・前置詞・to 不定詞・関係詞）。
+BREAK_BEFORE: frozenset[str] = frozenset(
+    "until because when while if since though although where whereas unless after before "
+    "but so to with without for from in on at into along across through behind "
+    "between toward towards around near during which who that as".split()
+)
+#: :data:`BREAK_BEFORE` の語の前で切るときに、目標からの距離（字数）を割り引く量。
+BREAK_BEFORE_BONUS = 12.0
+
+
+def _split_words(clause: str, max_chars: int) -> list[str]:
+    """空白で区切った単語の句を、長さがほぼ均等な ``ceil(字数 / max_chars)`` 個に分ける。
+
+    切る位置は目標の位置にいちばん近い単語の後ろ。ただし :data:`NO_BREAK_AFTER` の語の
+    直後は避ける（避けられないときだけ使う）。英語など空白で区切る言語用。
+    """
+    words = clause.split()
+    total = count_chars(clause)
+    parts = -(-total // max_chars)
+    if len(words) <= 1 or parts <= 1:
+        return [clause]
+    cum: list[int] = []
+    acc = 0
+    for w in words:
+        acc += count_chars(w)
+        cum.append(acc)
+    cuts: list[int] = []  # 単語 i の後ろで切る（i は 0 始まり、最後の単語は除く）
+    for j in range(1, parts):
+        target = total * j / parts
+        lo = cuts[-1] + 1 if cuts else 0
+        cands = range(lo, len(words) - 1)
+        if not cands:
+            break
+
+        def cost(i: int, target: float = target) -> float:
+            # 目標からの距離（字数）。結びつく語の直後は避け、接続詞・前置詞の前を選びやすくする
+            here = words[i].lower().strip(".,;:!?\"'")
+            nxt = words[i + 1].lower().strip(".,;:!?\"'")
+            penalty = 100.0 if here in NO_BREAK_AFTER else 0.0
+            bonus = BREAK_BEFORE_BONUS if nxt in BREAK_BEFORE else 0.0
+            return abs(cum[i] - target) + penalty - bonus
+
+        cuts.append(min(cands, key=cost))
+    out: list[str] = []
+    start = 0
+    for i in cuts:
+        out.append(" ".join(words[start : i + 1]))
+        start = i + 1
+    out.append(" ".join(words[start:]))
+    return out
+
+
 def _pack(pieces: Sequence[str], max_chars: int) -> list[str]:
     """隣り合う断片を ``max_chars`` を超えないように貪欲に詰める（1 つで超える断片はそのまま）。"""
     out: list[str] = []
@@ -246,6 +313,7 @@ def split_text(
     *,
     clause_end: str = "none",
     text_format: str = "auto",
+    split_words: bool = False,
 ) -> list[TextChunk]:
     """``text`` を ``max_chars`` 字以下の塊に分ける（モジュールの docstring を参照）。
 
@@ -278,6 +346,15 @@ def split_text(
             continue
         flush_whole()
         clauses = _pack(_split_clauses(sentence, pauses), max_chars)
+        if split_words and fmt == "raw":
+            # 句の切れ目が無く上限を超える句（英語の長い句）は、単語の切れ目でも分ける
+            clauses = [
+                piece
+                for clause in clauses
+                for piece in (
+                    _split_words(clause, max_chars) if count_chars(clause) > max_chars else [clause]
+                )
+            ]
         for k, clause in enumerate(clauses):
             if k + 1 < len(clauses):
                 pieces.append((_finish_clause(clause, pauses, clause_end), "clause"))
@@ -390,7 +467,11 @@ def synthesize_in_chunks(
     seed は :func:`chunk_seed`。塊の合成で例外が出たら、そのまま上に投げる（文の失敗）。
     """
     chunks = split_text(
-        text, config.max_chars, clause_end=config.clause_end, text_format=config.text_format
+        text,
+        config.max_chars,
+        clause_end=config.clause_end,
+        text_format=config.text_format,
+        split_words=config.split_words,
     )
     wavs: list[np.ndarray] = []
     infos: list[Mapping[str, Any]] = []

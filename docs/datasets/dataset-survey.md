@@ -194,7 +194,7 @@ HF API（gate、README、HEAD、parquet フッタや tar 先頭の Range 読み�
 | データ | 構成 | 時間・話者 | SR・テキスト | アクセス | 条件（学習／モデル公開／再配布） | 有用度 |
 |---|---|---|---|---|---|---|
 | amphion/Emilia-Dataset `Emilia/JA` | WebDataset（mp3+json）70 tar、84.5 GB | 約 1.7k h。話者は**動画ごとのダイアライゼーション ID**（`JA_B00000_S00000`） | 24 kHz MP3。Whisper 系 ASR（漢字かな）。dnsmos 付き | gate auto、**アクセス済み** | CC BY-NC 4.0。学習は可、**商用モデルは不可**、非商用なら再配布可 | 高 |
-| amphion/Emilia-Dataset `Emilia-YODAS/JA` | 30 tar、30.9 GB | 約 1.1k h。話者は動画ごとの ID | 24 kHz MP3。ASR。phone_count 付き | 同上 | データは CC BY 4.0 だが、**gate の同意文が「非商用の研究と教育」限定**。商用にするなら espnet/yodas2 から自前で作る方が素直 | 高 |
+| amphion/Emilia-Dataset `Emilia-YODAS/JA` | 30 tar、30.9 GB | 約 1.1k h。話者は動画ごとの ID | 24 kHz MP3。ASR。phone_count 付き | 同上 | **CC BY 4.0。非商用の限定は無い。** gate の同意文は「the Emilia dataset under the CC-BY-NC license and the Emilia-YODAS dataset under the CC-BY license」で、NC は YODAS でない Emilia にだけかかる（2026-12-18 訂正。docs/deployment/license-review.md 4 章）。帰属表示は Emilia の論文と espnet/yodas2 | 高 |
 | MrDragonFox/JA_Emilia_Yodas_266h | parquet 96 本、45 GB | 266 h | 24 kHz WAV。`text_scribe`（ElevenLabs Scribe で書き起こし直したもの）、`text_emilia`、`events_scribe`、Audiobox Aesthetics、dnsmos、speaker | gate なし | CC BY 4.0（学習・公開・再配布とも帰属表示つきで可） | 中〜高（テキストの質がよい） |
 | OOPPEENN/56697375616C4E6F76656C5F44617461736574（VisualNovel_Dataset。旧 Galgame_Dataset） | 暗号化 7z 597 本、478.6 GB（パスワードは README に記載） | 10,588 h、30,331 話者（ゲームごとのキャラクター単位） | ogg・opus・wav。44.1 kHz と 48 kHz が中心。ゲームの原文テキスト | gate auto、アクセス済み | README は MIT だが、旧版と派生は「GPL-3.0、商用禁止、学習モデルのオープンソース化が必須」で**食い違う**。市販ゲーム音声 | 高（権利リスクも高い） |
 | litagin/VisualNovel_Dataset_Metadata | 対応表 | 6,541 キャラクター → vndb の声優 1,012 人 | — | 公開 | MIT | **話者統合に有用** |
@@ -294,6 +294,6 @@ OOPPEENN/VisualNovel_Dataset と gol は、次のようにほぼ一致します�
   - Yoda: メールで承認を依頼
   - litagin/reazon-speech-v2-clone と -denoised: HF で同意（auto）
   - reazon-research/reazonspeech: HF で同意（auto）
-  - Emilia: ayousanz はアクセス済み。ただし、同意した条件は「非商用の研究と教育」限定
+  - Emilia: ayousanz はアクセス済み。同意した条件は「Emilia は CC BY-NC、Emilia-YODAS は CC BY」（補償・雇用主も拘束される旨の条項あり）。Emilia-YODAS に非商用の限定は無い（2026-12-18 訂正。docs/deployment/license-review.md 4 章。以前は「非商用の研究と教育」限定と誤って書いていた）
   - OOPPEENN/VisualNovel_Dataset、litagin/moe-speech: アクセス済み（moe-speech のテキストは gated の litagin/moe-speech-metadata にある）
   - JVS / JSUT の商用利用: 東大 TLO へ連絡

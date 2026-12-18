@@ -6,7 +6,10 @@
     .venv/bin/python scripts/deploy/make_hf_upload.py \
         --export ~/hojo-vast-runs/.../nj4_stop_step15000 \
         --out /path/to/hfstage_nj4 \
-        --card docs/deployment/model-card-draft.md \
+        --card docs/deployment/hf/README.md \
+        --extra docs/deployment/hf/LICENSE.md \
+        --extra docs/deployment/hf/LICENSE-APACHE-2.0.txt \
+        --extra docs/deployment/hf/NOTICE.md \
         --git-commit <sha> --drop cuda/locenc --report hfstage_report.json
 
 既存の staging を確かめ直すだけなら `--check-only <dir>`。
@@ -14,7 +17,10 @@
 - 大きなファイル（1 MiB 以上）はハードリンクで置く（ディスクを使わない）。staging の中のファイルを
   その場で書き換えないこと（元の書き出しも変わる）。ハードリンクが張れないときは止まる。
   `--copy` を付けるとコピーする。
-- `README.md` は `--card` で置き換える。`hojo_jp_export.json` は作業機のパスを匿名にし、`files` を
+- `README.md` は `--card` で置き換える。`--extra`（複数可）のファイルは staging の直下に同じ名前で置く
+  （LICENSE.md など。許すのは EXTRA_ALLOWED_EXTS の拡張子だけ）。
+- カードと `--extra` の md・txt に `{{` の印（評価の数値の置き場所など）が残っていると失敗にする。
+- `hojo_jp_export.json` は作業機のパスを匿名にし、`files` を
   staging の実ファイルから作り直して書く。`config.json`・`export_meta.json` は中身を変えない。
 - 安全確認に 1 つでも失敗すると、終了コードは 1。結果は `--report`（既定は標準出力）に JSON で出す。
 """
@@ -58,8 +64,14 @@ AUDIO_EXTS = {".wav", ".flac", ".mp3", ".ogg", ".m4a", ".opus", ".aac", ".mp4"}
 DATA_EXTS = {".npy", ".npz", ".pt", ".pth", ".ckpt", ".pkl", ".pickle"}
 DATA_DIRS = {"latents", "speaker", "manifest", ".cache"}
 TEXT_EXTS = {".json", ".md", ".txt", ".yaml", ".yml"}
+# --extra で staging の直下に置いてよいファイルの拡張子（LICENSE.md・NOTICE.md・LICENSE-APACHE-2.0.txt など）。
+# 書き出しから来る名前（ALLOWED_FILES）とは重ねられない。
+EXTRA_ALLOWED_EXTS = {".md", ".txt"}
 # カードが確定していないことを示す印（見つかれば警告。失敗にはしない）
 CARD_DRAFT_MARKERS = ("license_name: tbd", "下書き", "要確認")
+# 埋め忘れの印（`{{NJ4_JA_CER_CHUNK40}}` など）。カードと直下の md・txt に残っていれば失敗。
+PLACEHOLDER_OPEN = "{{"
+PLACEHOLDER_RE = re.compile(r"\{\{\s*([^{}\s]*)\s*\}\}")
 
 # 作業機の絶対パス。前が英数字・'.'・'<' のもの（URL の途中、匿名化後の <home>/ など）は除く。
 _ABS_PATH_TEXT = (
@@ -329,6 +341,23 @@ def is_text_file(rel: str) -> bool:
     return rel == GITATTRIBUTES or Path(rel).suffix.lower() in TEXT_EXTS
 
 
+def is_placeholder_target(rel: str) -> bool:
+    """埋め忘れの印を探すファイル: staging の直下の md・txt（README.md と --extra の置き場所）。"""
+    return "/" not in rel and Path(rel).suffix.lower() in EXTRA_ALLOWED_EXTS
+
+
+def find_placeholders(text: str) -> list[str]:
+    """`{{` を含む行ごとに「行番号: 印の名前」を返す（閉じていない `{{` も拾う）。"""
+    out = []
+    for lineno, line in enumerate(text.splitlines(), 1):
+        if PLACEHOLDER_OPEN not in line:
+            continue
+        names = PLACEHOLDER_RE.findall(line)
+        label = ", ".join(n or "(空)" for n in names) if names else repr(line.strip()[:60])
+        out.append(f"{lineno}: 埋めていない印 {label}")
+    return out
+
+
 def run_checks(stage: Path, scans: dict[str, FileScan] | None = None) -> list[Check]:
     """staging ディレクトリを確かめる。scans が無ければここで読む。"""
     files = list_files(stage)
@@ -412,6 +441,14 @@ def run_checks(stage: Path, scans: dict[str, FileScan] | None = None) -> list[Ch
             if listed[rel].get("bytes") != scans[rel].bytes:
                 c_meta.fail(f"{rel}: files の bytes が実ファイルと違う")
 
+    c_ph = Check("card_placeholders")
+    for rel in files:
+        if not is_placeholder_target(rel) or (stage / rel).is_symlink():
+            continue
+        text = (stage / rel).read_text(encoding="utf-8", errors="replace")
+        for msg in find_placeholders(text):
+            c_ph.fail(f"{rel}:{msg}")
+
     c_req = Check("required_files")
     for rel in (
         README,
@@ -426,7 +463,7 @@ def run_checks(stage: Path, scans: dict[str, FileScan] | None = None) -> list[Ch
         if rel not in scans:
             c_req.fail(f"{rel} が無い（上流のローダが読めない）")
 
-    return [c_names, c_tokens, c_paths, c_email, c_lfs, c_meta, c_req]
+    return [c_names, c_tokens, c_paths, c_email, c_lfs, c_meta, c_ph, c_req]
 
 
 # --------------------------------------------------------------------------------------
@@ -457,6 +494,25 @@ def _is_within(child: Path, parent: Path) -> bool:
     return True
 
 
+def _check_extras(extras: list[Path]) -> dict[str, Path]:
+    """--extra を確かめ、staging の直下の名前 → 元のパスを返す。"""
+    out: dict[str, Path] = {}
+    for src in extras:
+        src = src.expanduser()
+        name = src.name
+        if not src.is_file() or src.is_symlink():
+            raise StagingError(f"--extra が無い（またはシンボリックリンク）: {src}")
+        if Path(name).suffix.lower() not in EXTRA_ALLOWED_EXTS:
+            allowed = ", ".join(sorted(EXTRA_ALLOWED_EXTS))
+            raise StagingError(f"--extra は {allowed} だけ: {src}")
+        if name in ALLOWED_FILES or name.startswith("."):
+            raise StagingError(f"--extra の名前 {name} は書き出し・カードと重なる（使えない名前）")
+        if name in out:
+            raise StagingError(f"--extra の名前が重なる: {name}")
+        out[name] = src
+    return out
+
+
 def build_staging(
     export_dir: Path,
     out_dir: Path,
@@ -465,6 +521,7 @@ def build_staging(
     git_commit: str | None = None,
     drops: list[str] | None = None,
     copy: bool = False,
+    extras: list[Path] | None = None,
 ) -> dict[str, Any]:
     export_dir = export_dir.expanduser()
     out_dir = out_dir.expanduser()
@@ -481,6 +538,7 @@ def build_staging(
         raise StagingError(f"--out が空でない（上書きしない）: {out_dir}")
     if git_commit is not None and not re.fullmatch(r"[0-9a-f]{7,40}", git_commit):
         raise StagingError(f"--git-commit は 16 進の sha: {git_commit!r}")
+    extra_map = _check_extras(extras or [])
 
     all_files = list_files(export_dir)
     for d in drops:
@@ -499,6 +557,10 @@ def build_staging(
             excluded[rel] = reason
     if README not in to_stage:
         to_stage.append(README)  # 書き出しに README が無くてもカードは置く
+    for name in extra_map:
+        if name in excluded:  # 書き出しにある同名のファイル（上げない）より --extra を優先する
+            excluded[name] = "replaced_by_extra"
+        to_stage.append(name)
 
     old_meta = json.loads((export_dir / EXPORT_JSON).read_text(encoding="utf-8"))
     old_files = old_meta.get("files") or {}
@@ -515,10 +577,13 @@ def build_staging(
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(card, dst)
             placed[rel] = "card"
+        elif rel in extra_map:
+            shutil.copyfile(extra_map[rel], dst)
+            placed[rel] = "extra"
         else:
             placed[rel] = _place(export_dir / rel, dst, copy=copy)
         scans[rel] = scan_file(dst, scan_paths=not is_text_file(rel))
-        if rel != README:
+        if rel != README and rel not in extra_map:
             old = old_files.get(rel)
             if old is None:
                 integrity.details.append(f"{rel}: 書き出しの files に無い（照合できない）")
@@ -554,6 +619,7 @@ def build_staging(
         "export": str(export_dir),
         "out": str(out_dir),
         "card": str(card),
+        "extras": {name: str(src) for name, src in extra_map.items()},
         "staged": staged,
         "staged_count": len(staged),
         "staged_bytes": sum(s["bytes"] for s in staged),
@@ -591,6 +657,13 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--drop", action="append", default=[], help="上げない相対パス（複数可。例 cuda/locenc）"
     )
+    p.add_argument(
+        "--extra",
+        action="append",
+        type=Path,
+        default=[],
+        help="staging の直下に置くファイル（複数可。.md・.txt。例 LICENSE.md）",
+    )
     p.add_argument("--copy", action="store_true", help="ハードリンクでなくコピーする")
     p.add_argument("--report", type=Path, help="結果の JSON の出力先（--out の外。既定は標準出力）")
     p.add_argument("--check-only", type=Path, metavar="DIR", help="既存の staging を確かめるだけ")
@@ -620,6 +693,7 @@ def main(argv: list[str] | None = None) -> int:
                 git_commit=args.git_commit,
                 drops=args.drop,
                 copy=args.copy,
+                extras=args.extra,
             )
     except StagingError as e:
         print(f"error: {e}", file=sys.stderr)

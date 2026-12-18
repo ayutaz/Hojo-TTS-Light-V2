@@ -1,4 +1,5 @@
 ---
+# J4 の下書き（公開しない）。確定版は docs/deployment/hf/README.md（NJ4、JSUT を使っていないモデル）。
 # 下書き（未公開）。公開前に docs/deployment/publish-checklist.md を全部確かめる。
 # license は未確定（上流の重み・学習データの条件が決まっていない）。仮に other としている（要確認）。
 license: other
@@ -18,6 +19,8 @@ tags:
 - speech-synthesis
 - continued-pretraining
 ---
+
+> **確定版は [docs/deployment/hf/README.md](hf/README.md)。** この文書は J4（`j4_stop_step15000`、JSUT を含む）の下書きとして残す。公開するのは JSUT を除いて学び直した NJ4 で、ライセンス（非商用）・リポジトリ（ayousanz/Hojo-TTS-Light-V2-ja）・データの記載は確定版に書いた（2026-12-18）。下の数値は J4 のもので、NJ4 の値ではない。
 
 <!-- 下書き: 未公開。リポジトリ名・モデル名・ライセンス・データの記載は publish-checklist.md で確定させる。 -->
 

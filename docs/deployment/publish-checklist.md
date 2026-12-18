@@ -1,32 +1,33 @@
 # モデル公開の前に決めること・確かめること
 
-- 作成: 2026-12-17
-- 対象: J4（`j4_stop_step15000`）の HF への公開。モデルカードの下書きは [model-card-draft.md](model-card-draft.md)。
+- 作成: 2026-12-17、更新: 2026-12-18（利用者の決定と [license-review.md](license-review.md) の結論を反映）
+- 対象: **NJ4（`nj4_stop_step15000`）** の HF への公開。J4（`j4_stop_step15000`）は JSUT を含むので公開しない（2026-12-18 利用者の決定）。
+- HF に置くファイル: [hf/](hf/)（`README.md` がモデルカード、`LICENSE.md`・`LICENSE-APACHE-2.0.txt`・`NOTICE.md`）。評価の数値は NJ4 の評価待ちで、印の一覧は [hf/PLACEHOLDERS.md](hf/PLACEHOLDERS.md)。J4 の下書きは [model-card-draft.md](model-card-draft.md)。
 - 公開（HF への upload、リポジトリの public 化）は、この一覧を全部埋めて**利用者の承認を得てから**行う（AGENTS.md「確認が要る操作」）。
 
 ## 1. ライセンス
 
-| # | 項目 | 現状 | 決めること |
+| # | 項目 | 結論（2026-12-18） | 残ること |
 |---|---|---|---|
-| 1-1 | 上流の重みのライセンス | HF のモデルカードは `apache-2.0`。GitHub の LICENSE は Apache 2.0 だが、README の License 節は TODO で、「V2 のコードと重みへの適用範囲を確かめる」というコメントが残っている | 公開時点の上流の HF・GitHub の表記を見直し、重みが Apache 2.0 で再配布・改変できるかを確かめる |
-| 1-2 | 上流の NOTICE・帰属 | Apache 2.0 の改変物として、変更したことの明示が要る | カードと配布物に「HojoAI の重みを改変した」ことを書く（下書きには書いた） |
-| 1-3 | このモデルのライセンス | 下書きの front matter は `license: other`、`license_name: tbd` | 1-1 と 2 章の結果から決める。非商用の条件が残るなら、商用不可を明記する |
-| 1-4 | 上流の学習データの条件 | 上流は Emilia（CC BY-NC）などで学習している | 上流のライセンスに含まれるとみなしてよいかを確かめる |
+| 1-1 | 上流の重みのライセンス | **Apache 2.0 として再配布・改変してよい（表記上）。** HF の `license: apache-2.0` は最初の版から一貫している。GitHub の README の License 節は `TODO` のまま（license-review.md 1 章） | 公開の直前に、上流の HF・GitHub の表記をもう一度見る。使った revision `5a9774bb…` をカードに書いた |
+| 1-2 | 上流の NOTICE・帰属 | 上流に NOTICE は無いので、§4(d) の引き継ぎは要らない。§4(a)・(b) のため、Apache 2.0 の全文（[hf/LICENSE-APACHE-2.0.txt](hf/LICENSE-APACHE-2.0.txt)）を同梱し、改変を [hf/NOTICE.md](hf/NOTICE.md) とカードの冒頭に書いた | — |
+| 1-3 | このモデルのライセンス | **利用者が決めた: 非商用に限る。** `license: other`、`license_name: hojo-tts-light-v2-ja-nc`、`license_link: LICENSE.md`。学習した重みは CC BY-NC 4.0 に準じた非商用＋上流の禁止事項＋学習データの話者を特定しない。上流から変えない VAE・話者エンコーダーは Apache 2.0。コードは Apache 2.0（license-review.md 12 章）。本文は [hf/LICENSE.md](hf/LICENSE.md)（日英） | — |
+| 1-4 | 上流の学習データの条件 | 上流は Emilia（CC BY-NC）で学習しながら重みを Apache 2.0 としている。一次的には上流の責任で、こちらは上流の表記に従う。非商用で出すので、実害は小さい（license-review.md 1.3 節・12.3 節） | — |
 
 ## 2. 学習データの条件
 
-| # | データ | 確かめること |
+| # | データ | 確かめること・結論（2026-12-18、license-review.md） |
 |---|---|---|
-| 2-1 | **gol（293 h、日本語の 4 割）** | ライセンスの記載が無い。元データとみられる VisualNovel_Dataset の「GPL-3・商用禁止・学習モデルのオープンソース化が必須」の表記が及ぶか。及ぶなら次を決める: ①モデルを非商用で出す、②学習コードを含めて公開する義務の範囲、③GPL-3 をモデルに付けるか。④gol を抜いて学び直した版を出すか（dataset-survey §8.2 の 2 系統案） |
-| 2-2 | gol の成人向け発話 | `configs/data/p2_gol.yaml` には、moe のような成人向けの除外の設定が無い。gol には成人向けの発話が含まれうる。公開前にカードの記載で足りるか、除外して学び直すかを決める |
-| 2-3 | moe-speech-plus | 元の litagin/moe-speech の規約（2024-01-25 以降、改変の有無を問わず再配布禁止）と、moe-speech-plus 自体の位置づけが衝突しないか。モデル公開は規約上「再配布とみなさない」が、識別名（uuid・キャラクター名）をカード・ファイルに書かないこと |
-| 2-4 | JSUT | 学術・非営利なら可、商用は要連絡。モデルの公開と商用利用の可否を、配布元（東大 TLO または作成者）に確かめるか、非商用に限るかを決める |
-| 2-5 | **Emilia-YODAS（EN・ZH）の gate の文言** | 文書が食い違っている。dataset-survey.md は「同意文は非商用の研究と教育に限る」、replay-en-zh.md（2026-12-17 の確認）は「その文言は無い。CC BY で使う」としている。HF の gate の現在の文言を読み、どちらが正しいかを記録する。非商用に限られるなら 1-3 に響く |
-| 2-6 | JA_Emilia_Yodas_266h | CC BY 4.0 の帰属表示の書式。元の YouTube 動画（YODAS）への帰属の連鎖をどう書くか |
-| 2-7 | Common Voice ja | 取得はミラー（fsicoli）経由。CC0 だが話者の再識別は禁止。カードの記載で足りるか |
-| 2-8 | LibriTTS-R・AISHELL-3 | CC BY 4.0・Apache 2.0 の帰属表示の書式 |
-| 2-9 | 評価の参照（つくよみちゃんコーパス） | 評価に使ったこと・カードに名前を書くことが利用条件に合うか。デモ音声に使うなら、合成音声の公開が許されるか |
-| 2-10 | FLEURS | CC BY 4.0。評価に使ったことの帰属表示 |
+| 2-1 | **gol（293 h、日本語の 4 割）** | ライセンスの記載が無い。元データとみられる VisualNovel_Dataset の「GPL-3・商用禁止・学習モデルのオープンソース化が必須」の表記が及ぶか。及ぶなら次を決める: ①モデルを非商用で出す、②学習コードを含めて公開する義務の範囲、③GPL-3 をモデルに付けるか。④gol を抜いて学び直した版を出すか（dataset-survey §8.2 の 2 系統案）<br>**結論:** 権利の根拠が無く、学習の根拠は著作権法 30 条の 4 だけ。旧 Galgame_Dataset の規約（商用禁止・モデル公開必須）が及ぶ場合に備え、**非商用で出し、重みとコードを公開する**（利用者が決めた 1-3 と 5-4 で満たす）。GPL-3 は付けない。gol の出どころ（VisualNovel_Dataset と旧 Galgame_Dataset のどちらか）は未確定。カードでは「日本のゲーム音声（gol-dataset）」と書き、作品名・話者は書かない |
+| 2-2 | gol の成人向け発話 | `configs/data/p2_gol.yaml` には、moe のような成人向けの除外の設定が無い。gol には成人向けの発話が含まれうる。公開前にカードの記載で足りるか、除外して学び直すかを決める<br>**未決。** NJ 系も除外していない。カード（hf/README.md 4 節の 8、5.1 節）には「含まれうる」と書いた。これで足りるかを利用者が決める |
+| 2-3 | moe-speech-plus | 元の litagin/moe-speech の規約（2024-01-25 以降、改変の有無を問わず再配布禁止）と、moe-speech-plus 自体の位置づけが衝突しないか。モデル公開は規約上「再配布とみなさない」が、識別名（uuid・キャラクター名）をカード・ファイルに書かないこと<br>**結論:** モデルの公開は規約が明文で認める（再配布とみなさない。クレジット不要）。カードに識別名は書いていない。moe-speech-plus と元の規約の再配布の禁止が衝突しないかは、データ側の問題として残る（litagin 氏の許諾の有無） |
+| 2-4 | JSUT | **学習から除外（NJ 系）。** 利用者の決定（2026-12-18）により、公開するモデルは JSUT を学習に使わない。NJ1〜NJ4 は上流の公開重みから学び直し（`configs/train/nj*.yaml` の `exclude_sources: [jsut, …]`）、J 系の重みを引き継がない。評価文にも JSUT 由来の文は無い（license-review.md 11 章） |
+| 2-5 | **Emilia-YODAS（EN・ZH）の gate の文言** | 文書が食い違っている。dataset-survey.md は「同意文は非商用の研究と教育に限る」、replay-en-zh.md（2026-12-17 の確認）は「その文言は無い。CC BY で使う」としている。HF の gate の現在の文言を読み、どちらが正しいかを記録する。非商用に限られるなら 1-3 に響く<br>**結論: replay-en-zh.md が正しい。** 同意文は「Emilia-YODAS は CC BY」で、非商用の限定は YODAS でない Emilia（CC BY-NC）にだけかかる。このモデルは Emilia-YODAS だけを使った。dataset-survey.md §7.1・§8.4 の誤りは直した（license-review.md 4 章） |
+| 2-6 | JA_Emilia_Yodas_266h | CC BY 4.0 の帰属表示の書式。元の YouTube 動画（YODAS）への帰属の連鎖をどう書くか<br>**結論:** CC BY 4.0。「JA_Emilia_Yodas_266h（MrDragonFox）← Emilia-YODAS（Amphion）← YODAS（espnet）」と書いた（hf/NOTICE.md）。NC の時刻データは使っていない。ElevenLabs Scribe の出力の利用条件は未確認 |
+| 2-7 | Common Voice ja | 取得はミラー（fsicoli）経由。CC0 だが話者の再識別は禁止。カードの記載で足りるか<br>**結論:** CC0 で制約なし。再識別の禁止は、カードと LICENSE.md の禁止事項に入れた。ミラーと公式 v17 の同一性は未確認 |
+| 2-8 | LibriTTS-R・AISHELL-3 | CC BY 4.0・Apache 2.0 の帰属表示の書式<br>**結論:** 論文の引用とライセンスを hf/NOTICE.md とカード 8 節に書いた |
+| 2-9 | 評価の参照（つくよみちゃんコーパス） | 評価に使ったこと・カードに名前を書くことが利用条件に合うか。デモ音声に使うなら、合成音声の公開が許されるか<br>**結論:** 評価の参照に 1 発話を使っただけで、声を外に出していないので制限なし（配布元の区分 ①）。名前はクレジットの書式で添えた。**デモ音声には使わない**（使うなら配布元に問い合わせる） |
+| 2-10 | FLEURS | CC BY 4.0。評価に使ったことの帰属表示<br>**結論:** 学習には使っていない。カード 8 節と hf/NOTICE.md で引用した |
 
 ## 3. 上げないものの確認
 
@@ -41,11 +42,12 @@
 | 3-7 | **書き出しの中の HF のキャッシュ** | `j4_stop_step15000/.cache/huggingface/` がある（ダウンロードの lock と metadata）。上げない |
 | 3-8 | `hojo_jp_export.json` の中身 | `base.path`・`extra.state` に作業機のパス（`/workspace/...`）、`files` に `.cache/` のエントリーがある。`training.git_commit` が `null`。そのまま上げるか、整えてから上げるか（書き直すなら `files` の sha256 も作り直す） |
 
-## 4. 上げるファイル（`~/hojo-vast-runs/j2j4/export/j4_stop_step15000/`）
+## 4. 上げるファイル（NJ4 の書き出し `nj4_stop_step15000/`。表の大きさは J4 で測った値）
 
 | ファイル | 大きさ | 案 | 確かめること |
 |---|---:|---|---|
-| `README.md` | 6 KB | **差し替える**（今は上流のカードのコピー） | model-card-draft.md を確定させたもので置き換える |
+| `README.md` | 6 KB | **差し替える**（今は上流のカードのコピー） | [hf/README.md](hf/README.md) で置き換える（`--card`）。`{{` の印を全部埋めてから |
+| `LICENSE.md`、`LICENSE-APACHE-2.0.txt`、`NOTICE.md` | — | **足す**（`--extra`） | [hf/](hf/) のものをそのまま |
 | `config.json` | 4.5 KB | 上げる | 上流から引き継いだ `variant: distill`、`export.publisher: hojoai`、`export.source: HojoAI Guidance-Step`、`inference_defaults.cfg_strength: 2.0` を残すか。公式の配布物と誤解されないか。書き換えると上流のローダで読めるかの確認が要る |
 | `export_meta.json` | 342 B | 上げる | `publisher: hojoai`、`model: Hojo-TTS-Light-V2` を残すか（同上） |
 | `hojo_jp_export.json` | 12 KB | 3-8 を決めてから | 由来の記録として有用。パスとキャッシュのエントリーを整える |
@@ -63,17 +65,19 @@
 
 ## 5. 名前とリポジトリ
 
-| # | 決めること | 候補・注意 |
+| # | 決めること | 決定（2026-12-18、利用者） |
 |---|---|---|
-| 5-1 | モデル名 | 例: 「Hojo-TTS-Light-V2-ja」「Hojo-TTS-Light-V2-jp」。HojoAI の公式と誤解されない名前・説明にする（カードの冒頭に「公式の配布物ではない」と書いた） |
-| 5-2 | HF のリポジトリ名と公開範囲 | どのアカウント・organization に置くか。最初は private で上げて中身を確かめ、承認を得てから public にするか |
-| 5-3 | gated にするか | 声の複製の悪用を減らすため、利用条件への同意を求める gate を付けるか |
-| 5-4 | 学習・推論のコードの公開先 | `hojo_jp` をどこで公開するか（この fork の公開、別リポジトリ）。2-1 の公開義務とも関係する。カードの使い方の例（`hojo_jp.eval.adapters`）を、利用者向けの入口に整えるか |
-| 5-5 | 最終にするモデル | J4 で出すか、J5（`configs/train/j5_floor.yaml`、英中の止める位置の改善）などの結果を待つか |
+| 5-1 | モデル名 | **Hojo-TTS-Light-V2-ja。** カードの冒頭に「HojoAI の公式の配布物ではない」「上流の重みを改変した」と書いた |
+| 5-2 | HF のリポジトリ名と公開範囲 | **ayousanz/Hojo-TTS-Light-V2-ja**（個人アカウント）。**public**。最初に private で上げて中身を確かめてから public にするかは、上げる手順で決める |
+| 5-3 | gated にするか | **gated（自動承認）。** 同意の文言と入力欄（非商用・同意の無い声の複製をしない・学習データの話者や声優を特定しない・合成の明示・LICENSE.md）はカードの front matter（`extra_gated_*`）に書いた。gate そのものは HF の設定画面（または `update_repo_settings(gated="auto")`）で有効にする |
+| 5-4 | 学習・推論のコードの公開先 | **GitHub の fork（ayutaz/Hojo-TTS-Light-V2、ブランチ `dev/japanese-adaptation`）に push して公開する。** Apache 2.0。カードの使い方の例は、上流の `infer.py`・`onnx/infer.py` の形と、fork の `hojo_jp`（`hojo_jp.eval.adapters`、`chunk_max_chars="auto"`）の形の両方を載せた |
+| 5-5 | 最終にするモデル | **NJ4（`nj4_stop_step15000`）。** J4 と同じ手順で、JSUT を除いて学び直したもの。推論の推奨設定は EXP-013 のとおり（`chunk_max_chars: auto`、`stop_threshold` 0.3、未知の録音には `ref_denoise`） |
 
 ## 6. カードの数値の確認
 
-- 数値は EXP-006（学習前・速さ）と EXP-011（J4）の表から写した。公開前に、もう一度元の表と照らす。
+- hf/README.md の NJ4 の数値は、NJ4 の評価がまだ無いので `{{NJ4_...}}` の印にした（一覧と J4 の参考値は [hf/PLACEHOLDERS.md](hf/PLACEHOLDERS.md)）。`make_hf_upload.py` は印が残っていると失敗する。
+- 「学習前」「VAE で再構成」「公開重み」の値は EXP-006・EXP-013 から写した。公開前に、もう一度元の表と照らす。
+- 以下は J4 の下書き（model-card-draft.md）での注記。
 - 下書きで「要確認」にした点:
   - FLEURS の J4 の値は `stop_threshold` 0.3。0.8 では止まらない失敗が 58.9% になるため、推奨は 0.3 に改めた（EXP-012）。
   - 速さは J1 の値。J4 で測り直すか。
@@ -82,7 +86,11 @@
 ## 7. 承認
 
 - [ ] 1〜6 章を埋めた結果を利用者に示した
-- [ ] ライセンス（1-3）と、gol の扱い（2-1）について、利用者が決めた
+- [x] ライセンス（1-3）について、利用者が決めた（2026-12-18: 非商用に限る。license-review.md 12 章の案）
+- [ ] gol の扱い（2-1）について、利用者が決めた（非商用で出すことで旧規約に備える、という結論を示した。出どころの記録は未）
+- [ ] gol の成人向け発話（2-2）を、カードの記載で足りるとするか、利用者が決めた
+- [x] JSUT（2-4）について、利用者が決めた（2026-12-18: 学習から除外し、NJ 系で学び直す）
 - [ ] 上げるファイルの一覧（4 章）を利用者が確かめた
-- [ ] モデル名・リポジトリ名・公開範囲（5 章）を利用者が決めた
-- [ ] 利用者から、公開の承認を得た（日付と範囲を status.md に記録する）
+- [x] モデル名・リポジトリ名・公開範囲（5 章）を利用者が決めた（2026-12-18: ayousanz/Hojo-TTS-Light-V2-ja、public + gated（自動承認）、コードは fork に push）
+- [ ] NJ4 の評価の数値をカードに埋めた（hf/PLACEHOLDERS.md）
+- [x] 利用者から、公開の承認を得た（2026-12-18: 上の範囲で公開する方針。NJ4 の学習・評価の後に上げる。日付と範囲を status.md に記録する）

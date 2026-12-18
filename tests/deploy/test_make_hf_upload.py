@@ -274,3 +274,177 @@ def test_anonymize_str() -> None:
     assert mhu.anonymize_str("/Users/alice/x") == "<home>/x"
     assert mhu.anonymize_str("/home/bob/x") == "<home>/x"
     assert mhu.anonymize_str("HojoAI/Hojo-TTS-Light-V2") == "HojoAI/Hojo-TTS-Light-V2"
+
+
+# --------------------------------------------------------------------------------------
+# --extra と埋め忘れの印（{{...}}）
+# --------------------------------------------------------------------------------------
+
+
+def _extras(tmp_path: Path) -> list[Path]:
+    d = tmp_path / "hf"
+    d.mkdir()
+    lic = d / "LICENSE.md"
+    lic.write_text("# 利用条件\n非商用に限る。\n", encoding="utf-8")
+    apache = d / "LICENSE-APACHE-2.0.txt"
+    apache.write_text("Apache License\nVersion 2.0, January 2004\n", encoding="utf-8")
+    return [lic, apache]
+
+
+def test_extra_files_are_placed_at_root(tmp_path: Path, card: Path) -> None:
+    exp = make_export(tmp_path / "export")
+    out = tmp_path / "stage"
+    extras = _extras(tmp_path)
+    r = mhu.build_staging(exp, out, card, git_commit="0855d31", extras=extras)
+    assert r["ok"], r["checks"]
+    for src in extras:
+        assert (out / src.name).read_bytes() == src.read_bytes()
+    how = {s["path"]: s["how"] for s in r["staged"]}
+    assert how["LICENSE.md"] == "extra" and how["LICENSE-APACHE-2.0.txt"] == "extra"
+    assert r["extras"] == {s.name: str(s) for s in extras}
+    # hojo_jp_export.json の files にも入る（staging の実ファイルから作り直すため）
+    meta = json.loads((out / "hojo_jp_export.json").read_text(encoding="utf-8"))
+    assert meta["files"]["LICENSE.md"]["sha256"] == _sha(extras[0].read_bytes())
+    # 書き出しに無いファイルなので、照合できないという注記も出さない
+    assert not any("LICENSE" in d for d in _check(r, "export_integrity")["details"])
+    # --check-only でも通る
+    assert mhu.check_only(out)["ok"]
+
+
+def test_extra_via_cli(tmp_path: Path, card: Path) -> None:
+    exp = make_export(tmp_path / "export")
+    out = tmp_path / "stage"
+    lic, apache = _extras(tmp_path)
+    rc = mhu.main(
+        [
+            "--export",
+            str(exp),
+            "--out",
+            str(out),
+            "--card",
+            str(card),
+            "--extra",
+            str(lic),
+            "--extra",
+            str(apache),
+            "--git-commit",
+            "0855d31",
+            "--report",
+            str(tmp_path / "r.json"),
+        ]
+    )
+    assert rc == 0
+    assert (out / "LICENSE.md").is_file() and (out / "LICENSE-APACHE-2.0.txt").is_file()
+
+
+def test_extra_replaces_an_excluded_export_file(tmp_path: Path, card: Path) -> None:
+    exp = make_export(tmp_path / "export", extra={"LICENSE.md": b"old\n"})
+    out = tmp_path / "stage"
+    lic, _ = _extras(tmp_path)
+    r = mhu.build_staging(exp, out, card, extras=[lic])
+    assert r["ok"], r["checks"]
+    assert (out / "LICENSE.md").read_bytes() == lic.read_bytes()
+    assert {e["path"]: e["reason"] for e in r["excluded"]}["LICENSE.md"] == "replaced_by_extra"
+
+
+@pytest.mark.parametrize(
+    ("name", "data"),
+    [
+        ("weights.safetensors", b"x"),  # 許さない拡張子
+        ("README.md", b"x"),  # カードと重なる
+        ("config.json", b"{}"),  # 書き出しと重なる（拡張子も許さない）
+        (".hidden.md", b"x"),  # 隠しファイル
+    ],
+)
+def test_bad_extra_is_an_error(tmp_path: Path, card: Path, name: str, data: bytes) -> None:
+    exp = make_export(tmp_path / "export")
+    d = tmp_path / "x"
+    d.mkdir()
+    (d / name).write_bytes(data)
+    with pytest.raises(mhu.StagingError):
+        mhu.build_staging(exp, tmp_path / "stage", card, extras=[d / name])
+
+
+def test_missing_or_duplicate_extra_is_an_error(tmp_path: Path, card: Path) -> None:
+    exp = make_export(tmp_path / "export")
+    with pytest.raises(mhu.StagingError):
+        mhu.build_staging(exp, tmp_path / "s1", card, extras=[tmp_path / "nope.md"])
+    a = tmp_path / "a"
+    b = tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    (a / "LICENSE.md").write_text("a")
+    (b / "LICENSE.md").write_text("b")
+    with pytest.raises(mhu.StagingError):
+        mhu.build_staging(exp, tmp_path / "s2", card, extras=[a / "LICENSE.md", b / "LICENSE.md"])
+
+
+def test_card_placeholder_fails(tmp_path: Path) -> None:
+    exp = make_export(tmp_path / "export")
+    card = tmp_path / "card.md"
+    card.write_text(
+        "---\nlicense: other\n---\n| 読み CER | {{NJ4_JA_CER_CHUNK40}} |\n| SIM | {{ NJ4_SIM }} |\n",
+        encoding="utf-8",
+    )
+    report = tmp_path / "r.json"
+    rc = mhu.main(
+        [
+            "--export",
+            str(exp),
+            "--out",
+            str(tmp_path / "stage"),
+            "--card",
+            str(card),
+            "--git-commit",
+            "0855d31",
+            "--report",
+            str(report),
+        ]
+    )
+    assert rc == 1  # 警告ではなく失敗
+    r = json.loads(report.read_text(encoding="utf-8"))
+    ph = _check(r, "card_placeholders")
+    assert not ph["ok"]
+    text = "\n".join(ph["details"])
+    assert "README.md:4" in text and "NJ4_JA_CER_CHUNK40" in text
+    assert "README.md:5" in text and "NJ4_SIM" in text
+    # ほかの確認は通っている（印だけが理由）
+    assert [c["name"] for c in r["checks"] if not c["ok"]] == ["card_placeholders"]
+
+
+def test_filled_card_passes(tmp_path: Path) -> None:
+    exp = make_export(tmp_path / "export")
+    card = tmp_path / "card.md"
+    card.write_text("---\nlicense: other\n---\n| 読み CER | 5.1% |\n", encoding="utf-8")
+    assert mhu.build_staging(exp, tmp_path / "stage", card, git_commit="0855d31")["ok"]
+
+
+def test_placeholder_in_extra_and_unclosed_braces_fail(tmp_path: Path, card: Path) -> None:
+    exp = make_export(tmp_path / "export")
+    lic = tmp_path / "LICENSE.md"
+    lic.write_text("Copyright {{YEAR}}\n", encoding="utf-8")
+    notice = tmp_path / "NOTICE.txt"
+    notice.write_text("broken {{ marker\n", encoding="utf-8")
+    r = mhu.build_staging(exp, tmp_path / "stage", card, extras=[lic, notice])
+    ph = _check(r, "card_placeholders")
+    assert not ph["ok"] and not r["ok"]
+    text = "\n".join(ph["details"])
+    assert "LICENSE.md:1" in text and "YEAR" in text
+    assert "NOTICE.txt:1" in text
+
+
+def test_placeholder_in_tokenizer_json_is_not_flagged(tmp_path: Path, card: Path) -> None:
+    # tokenizer の chat_template などは `{{` を正当に含む。直下の md・txt だけを見る
+    tpl = json.dumps({"chat_template": "{{ bos_token }}{% for m in messages %}{{ m }}{% endfor %}"})
+    exp = make_export(tmp_path / "export", extra={"tokenizer/tokenizer_config.json": tpl.encode()})
+    r = mhu.build_staging(exp, tmp_path / "stage", card, git_commit="0855d31")
+    assert r["ok"], r["checks"]
+
+
+def test_check_only_detects_placeholder_added_later(tmp_path: Path, card: Path) -> None:
+    exp = make_export(tmp_path / "export")
+    out = tmp_path / "stage"
+    assert mhu.build_staging(exp, out, card, git_commit="0855d31")["ok"]
+    (out / "NOTICE.md").write_text("{{TODO}}\n", encoding="utf-8")
+    r = mhu.check_only(out)
+    assert not r["ok"] and not _check(r, "card_placeholders")["ok"]

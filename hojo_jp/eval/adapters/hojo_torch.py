@@ -35,6 +35,7 @@ import numpy as np
 from ..chunking import (
     DEFAULT_CLAUSE_GAP_S,
     DEFAULT_SENTENCE_GAP_S,
+    AutoChunkConfig,
     ChunkConfig,
     make_chunk_config,
 )
@@ -62,7 +63,7 @@ class HojoTorchSynthesizer:
         generation: dict[str, Any],
         checkpoint: str | None,
         engine: Any = None,
-        chunking: ChunkConfig | None = None,
+        chunking: ChunkConfig | AutoChunkConfig | None = None,
         ref_denoise: bool = False,
         quiet_stop: QuietStopConfig | None = None,
     ) -> None:
@@ -265,7 +266,7 @@ def create(
     num_threads: int | None = None,
     compile_dit: bool = False,
     repo_root: str | None = None,
-    chunk_max_chars: int | None = None,
+    chunk_max_chars: int | str | None = None,
     chunk_sentence_gap_s: float = DEFAULT_SENTENCE_GAP_S,
     chunk_clause_gap_s: float = DEFAULT_CLAUSE_GAP_S,
     chunk_clause_end: str = "none",
@@ -295,6 +296,7 @@ def create(
         chunk_max_chars: 分割合成（既定 ``None`` = 無効）。この文字数を超える入力を文末と句の
             切れ目で分け、塊ごとに同じ参照音声で合成して無音を挟んでつなぐ
             （:mod:`hojo_jp.eval.chunking`）。有効なときは 1 つの配列を返す（ストリームにしない）。
+        （``"auto"`` なら入力の言語で設定を選ぶ。日本語 40 字・中国語 10 字・英語 30 字、EXP-013）
         chunk_sentence_gap_s / chunk_clause_gap_s: 文 / 句の切れ目に挟む無音（秒）。
         chunk_clause_end: 句の切れ目で切った塊の末尾。``none``（既定）/ ``period`` / ``keep``。
         chunk_text_format: ``auto``（既定。D 案の記号で判定）/ ``D`` / ``raw``。

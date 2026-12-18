@@ -113,16 +113,72 @@ class ChunkConfig:
         }
 
 
+@dataclass(frozen=True)
+class AutoChunkConfig:
+    """``chunk_max_chars: auto``: 入力の言語と表記を見て、塊ごとの設定を選ぶ（EXP-013）。
+
+    * D 案・日本語の生テキスト（仮名を含む）: 40 字、句の末尾なし
+    * 中国語（漢字が 3 割以上で仮名が無い）: 10 字、句の末尾に ``。``
+    * それ以外（英語など空白で区切る言語）: 30 字、単語の切れ目でも分ける、句の末尾なし
+    """
+
+    sentence_gap_s: float = DEFAULT_SENTENCE_GAP_S
+    clause_gap_s: float = DEFAULT_CLAUSE_GAP_S
+
+    def resolve(self, text: str) -> ChunkConfig:
+        lang = guess_language(text)
+        preset = AUTO_PRESETS[lang]
+        return ChunkConfig(
+            sentence_gap_s=self.sentence_gap_s, clause_gap_s=self.clause_gap_s, **preset
+        )
+
+    def describe(self) -> dict[str, Any]:
+        return {
+            "chunk_max_chars": "auto",
+            "chunk_sentence_gap_s": float(self.sentence_gap_s),
+            "chunk_clause_gap_s": float(self.clause_gap_s),
+        }
+
+
+#: ``auto`` の言語ごとの設定（EXP-013 で決めた値）。
+AUTO_PRESETS: dict[str, dict[str, Any]] = {
+    "ja": {"max_chars": 40, "clause_end": "none", "split_words": False},
+    "zh": {"max_chars": 10, "clause_end": "period", "split_words": False},
+    "en": {"max_chars": 30, "clause_end": "none", "split_words": True},
+}
+
+
+def guess_language(text: str) -> Literal["ja", "zh", "en"]:
+    """分割の設定を選ぶための大まかな言語の判定（D 案か仮名を含めば ja、漢字が多ければ zh）。"""
+    if detect_format(text) == "D":
+        return "ja"
+    letters = [ch for ch in text if unicodedata.category(ch).startswith("L")]
+    if not letters:
+        return "ja"
+    if any("\u3040" <= ch <= "\u30ff" for ch in letters):
+        return "ja"
+    han = sum(1 for ch in letters if "\u4e00" <= ch <= "\u9fff" or "\u3400" <= ch <= "\u4dbf")
+    return "zh" if han >= 0.3 * len(letters) else "en"
+
+
 def make_chunk_config(
-    max_chars: int | None,
+    max_chars: int | str | None,
     *,
     sentence_gap_s: float = DEFAULT_SENTENCE_GAP_S,
     clause_gap_s: float = DEFAULT_CLAUSE_GAP_S,
     clause_end: str = "none",
     text_format: str = "auto",
     split_words: bool = False,
-) -> ChunkConfig | None:
-    """``max_chars`` が ``None``（または 0 以下）なら ``None``（分割しない）。"""
+) -> ChunkConfig | AutoChunkConfig | None:
+    """``max_chars`` が ``None``（または 0 以下）なら ``None``（分割しない）。
+
+    ``"auto"`` なら :class:`AutoChunkConfig`（入力ごとに言語を見て設定を選ぶ。``clause_end`` /
+    ``split_words`` は使わない）。
+    """
+    if isinstance(max_chars, str) and max_chars.strip().lower() == "auto":
+        return AutoChunkConfig(
+            sentence_gap_s=float(sentence_gap_s), clause_gap_s=float(clause_gap_s)
+        )
     if max_chars is None or int(max_chars) <= 0:
         return None
     return ChunkConfig(
@@ -459,13 +515,17 @@ def synthesize_in_chunks(
     synthesize_one: SynthesizeOne,
     text: str,
     seed: int | None,
-    config: ChunkConfig,
+    config: ChunkConfig | AutoChunkConfig,
 ) -> tuple[np.ndarray, int, dict[str, Any]]:
     """``text`` を分け、塊ごとに ``synthesize_one`` を呼んで音声をつなぐ。
+
+    ``config`` が :class:`AutoChunkConfig` なら、``text`` の言語で設定を選んでから分ける。
 
     塊はどれも同じ参照音声で合成する（参照音声は ``synthesize_one`` が閉じ込めて持つ）。
     seed は :func:`chunk_seed`。塊の合成で例外が出たら、そのまま上に投げる（文の失敗）。
     """
+    if isinstance(config, AutoChunkConfig):
+        config = config.resolve(text)
     chunks = split_text(
         text,
         config.max_chars,

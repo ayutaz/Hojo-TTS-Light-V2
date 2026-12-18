@@ -259,7 +259,7 @@ class Suite:
     def system(self, name: str) -> dict[str, Any]:
         return dict(self.cfg["systems"][name])
 
-    def synth(self, name: str, *, chunk_max_chars: int | None = None) -> Any:
+    def synth(self, name: str, *, chunk_max_chars: int | str | None = None) -> Any:
         """``hojo_torch`` の合成器（1 system 1 回だけ読む）。分割合成の設定は呼ぶたびに差し替える。"""
         from .chunking import make_chunk_config
 
@@ -280,9 +280,13 @@ class Suite:
             **dict((self.cfg.get("synth") or {}).get("chunk") or {}),
             **dict(self.system(name).get("chunk") or {}),
         }
-        n = int(chunk_max_chars) if chunk_max_chars else None
+        if isinstance(chunk_max_chars, str) and chunk_max_chars.strip().lower() == "auto":
+            n: int | str | None = "auto"
+        else:
+            n = int(chunk_max_chars) if chunk_max_chars else None
+            n = n if n and n > 0 else None
         synth.chunking = make_chunk_config(
-            n if n and n > 0 else None,
+            n,
             **{k: v for k, v in chunk_opts.items() if k != "max_chars"},
         )
         return synth

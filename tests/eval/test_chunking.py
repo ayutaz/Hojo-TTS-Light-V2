@@ -390,3 +390,21 @@ def test_split_words_breaks_long_english_clauses_at_natural_points() -> None:
         "マ'ドオ/アケル'ト",
         "ツメタイ'/カゼガ/ヘヤ'ニ/ハ'イッテキタ。",
     ]
+
+
+def test_auto_chunk_config_picks_settings_by_language() -> None:
+    from hojo_jp.eval.chunking import AutoChunkConfig, guess_language, make_chunk_config
+
+    auto = make_chunk_config("auto")
+    assert isinstance(auto, AutoChunkConfig)
+    assert auto.describe()["chunk_max_chars"] == "auto"
+    assert guess_language("マ'ドオ/アケル'ト|ツメタイ'/カゼガ。") == "ja"
+    assert guess_language("窓を開けると、冷たい風が入ってきた。") == "ja"
+    assert guess_language("今天天气很好，我们一起去公园散步吧。") == "zh"
+    assert guess_language("We walked along the beach.") == "en"
+    zh = auto.resolve("今天天气很好，我们一起去公园散步吧。")
+    assert (zh.max_chars, zh.clause_end, zh.split_words) == (10, "period", False)
+    en = auto.resolve("We walked along the beach.")
+    assert (en.max_chars, en.clause_end, en.split_words) == (30, "none", True)
+    assert auto.resolve("マ'ドオ。").max_chars == 40
+    assert make_chunk_config(None) is None and make_chunk_config(0) is None

@@ -2,13 +2,14 @@
 
 ## いまの段階
 
-**2026-12-18: 公開に向けて、JSUT を除いて学び直している（NJ1→NJ4）。** 利用者の指示で、公開するモデルの学習に JSUT を使わない。J1〜J4 はすべて JSUT（6,889 発話・8.7 h）を含むので、上流の公開重みから同じ手順で学び直す（configs/train/nj*.yaml、`exclude_sources`）。
-- 台: H100 NVL（66544869、$3.25/時）。NJ1 は 2026-12-18 04:30 UTC 開始、約 7.7 step/秒。NJ1〜NJ4 と評価で約 10 時間の見込み。
-- NJ1 のデータ: 413,071 発話（JSUT 6,907 を除外したことをログで確認）。
-- 公開の決定（利用者、2026-12-18）: HF の `ayousanz/Hojo-TTS-Light-V2-ja`、public＋gated、非商用のライセンス。コードは GitHub の fork に push する。利用条件の確認は deployment/license-review.md、手順は deployment/hf-upload.md。
+**2026-12-19: JSUT を除いて学び直した NJ4 を HF に公開した（EXP-014）。**
+- 公開先: [ayousanz/Hojo-TTS-Light-V2-ja](https://huggingface.co/ayousanz/Hojo-TTS-Light-V2-ja)。public、gated（自動承認）、非商用のライセンス。カードの確定版は deployment/hf/README.md。コードは GitHub の fork（dev/japanese-adaptation）に push した。
+- NJ4: 日本語の読み CER 4.8%（40 字分割）、未学習話者（Common Voice ja test）5.2%・SIM 0.914、英 WER 2.1〜2.8%・中 CER 5.4〜5.8%（`auto`）。日本語と英語は J4 と同じ水準、中国語だけ J4（0.9〜1.7%）より悪い。
+- **FLEURS ja が J3 以降の学習データに入っていた**（`data/j3` の統合で test の固定を落とした）。EXP-010〜013 の FLEURS の値は未学習話者の値ではない。未学習話者の評価は Common Voice ja の split test（`zeroshot_cv`）に替えた。
+- 台 66544869 は削除した。結果は Mac の `~/hojo-vast-runs/nj/`。
 
 
-日本語化の学習は J4 まで終わり、**J4 を最終モデルとする**（EXP-011）。
+日本語化の学習は J4 まで終わった。公開したのは、同じ手順で JSUT を除いた **NJ4**（EXP-014）。J4 は JSUT を含むので公開しない。
 
 - **J4 の推奨設定:** `chunk_max_chars: auto`（日本語 40 字・中国語 10 字・英語 30 字で単語でも分ける、EXP-013）、`stop_threshold` 0.3（0.8 は未学習話者で逆効果、EXP-012）、未知の録音を参照にするときは参照の雑音除去（`ref_denoise`）。
 - **日本語の読み CER:** 5.1%（学習前 83%）。
@@ -17,15 +18,15 @@
 
 **回収済み（Mac の `~/hojo-vast-runs/j2j4/`）:** J2〜J4 の書き出し（ONNX を含む）・最終 checkpoint・評価結果。
 
-**動いている台:** 無し。
+**動いている台:** 無し（NJ の 66544869 も削除した）。
 - J2〜J5 に使った RTX 4090（66285592）は、データと結果を回収して削除した。
 - EXP-013 の評価に使った 4090（66521174）も削除した。結果は `~/hojo-vast-runs/p5stop/`。
 - 学習データ（`data/j3`: ja・en・zh の統合 latent、`data/p2/merged`: J1 のデータ）は Mac の `~/hojo-vast-runs/data_j3/data/` にある。
 - 続けて学習するときは、新しい台に `tools.vast relay` で送る（Mac 経由、3〜8 MB/s）。
 - これらは復元可能な latent を含むので、公開しない。
 
-**費用:** Vast.ai は累計 $93.12（台帳: docs/costs/ledger.jsonl、`python -m tools.vast ledger show`）。残りの予算は $406.88。
-- 内訳: 前処理 $45.92、J1 $32.17、J2〜J5 $11.04、EXP-013 $0.86、その他 $3.13。
+**費用:** Vast.ai は累計 $129.76（台帳: docs/costs/ledger.jsonl、`python -m tools.vast ledger show`）。残りの予算は $370.24。
+- 内訳: 前処理 $45.92、J1 $32.17、J2〜J5 $11.04、EXP-013 $0.86、NJ1〜NJ4（EXP-014）$36.64、その他 $3.13。
 - 正確な額は `ledger invoices` で実際の請求から更新する。
 
 ## 完了したこと
@@ -57,6 +58,7 @@
 | J4 無音を足さずに止める（EXP-011） | 日本語の読み CER 4.0%・止まらない失敗 2.5%。英 WER 約 20%・中 CER 17%（同じ言語の参照） | experiments/EXP-011-j4-stop.md |
 | J5 静かなフレームを 2 つ足す（EXP-012） | 採らない。英 WER 15% に良くなったが、中 CER 23%・日本語の長文で止まらない失敗が戻った。`stop_threshold` 0.8 は未学習話者で逆効果と分かった | experiments/EXP-012-j5-floor.md |
 | 推論側の止め方（EXP-013） | 英中は句と単語の切れ目で短く分けると、公開重みにほぼ並ぶ（英 0.9〜2.4%、中 0.9〜1.7%）。`chunk_max_chars: auto` を推奨。無音による打ち切りは効かない | experiments/EXP-013-inference-stop.md |
+| JSUT を除いた学び直しと公開（EXP-014） | NJ4 を HF（ayousanz/Hojo-TTS-Light-V2-ja、public＋gated、非商用）に公開。日本語・英語は J4 と同じ水準、中国語は悪い。FLEURS が J3 以降の学習に入っていたと分かった | experiments/EXP-014-nj-no-jsut.md |
 | 実装 | uv・CI、Vast.ai CLI、Mecari 前処理と一括解析、tokenizer 拡張、学習ループ、HF・ONNX への書き戻し、データ取得と前処理、評価 | architecture/、training/、datasets/、evaluation/、deployment/ |
 
 ## 次に行うこと
@@ -65,7 +67,7 @@
 2. **雑音のある参照に、学習側で強くする。** 参照音声を拡張する（帯域制限・雑音・残響）。
 3. **言語をまたいだ参照**（日本語話者の声で英語を読む）を学習に入れる。
 4. **CFG・few-step 蒸留。** 公開の教師が無いので、J4 を生徒のまま使う形で十分かを先に判断する。
-5. **公開の準備:** モデルカード、学習コードの整理、HF への公開。公開は利用者の承認を得てから。
+5. **公開:** 済み（EXP-014）。中国語の止まらない塊（NJ4 で J4 より悪化）の原因を調べる。
 6. gol の取り直しと JVS の追加（EXP-004）、CuteTTS-jp 互換の 600 文評価。
 
 ## 利用者に確認中・依頼中のこと

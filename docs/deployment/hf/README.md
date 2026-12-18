@@ -40,7 +40,7 @@ extra_gated_fields:
   "本人の明示的な同意の無い声の複製・なりすまし・詐欺・偽情報に使わない / I will not use it to clone or impersonate any voice without the speaker's explicit and lawful consent, or for fraud or misinformation": checkbox
   "学習データの話者・キャラクター・声優を特定しようとせず、その声の再現を目的にしない / I will not try to identify, or aim to reproduce the voice of, any speaker, character or voice actor in the training data": checkbox
   "聞き手が実際の録音と取り違えうる場面では、合成音声であることを示す / I will disclose synthetic speech where listeners might mistake it for a real recording": checkbox
-  "LICENSE.md の条件に同意する / I agree to the terms in LICENSE.md": checkbox
+  "LICENSE ファイルの条件に同意する / I agree to the terms in the LICENSE file": checkbox
 extra_gated_button_content: "同意してアクセスする / Agree and access"
 ---
 
@@ -52,7 +52,7 @@ extra_gated_button_content: "同意してアクセスする / Agree and access"
 > **English summary.** A community continued-training of the public [HojoAI/Hojo-TTS-Light-V2](https://huggingface.co/HojoAI/Hojo-TTS-Light-V2) weights for Japanese. It is **not** an official HojoAI release; the upstream weights were modified.
 > The fine-tuned weights are for **non-commercial use only** ([LICENSE.md](LICENSE.md)); unchanged upstream components stay under Apache 2.0.
 > The tokenizer is extended with 43 kana, and Japanese input must first be converted to a katakana + accent notation ("D-style") with the Mecari frontend.
-> Japanese reading CER is {{NJ4_JA_CER_CHUNK40}} on our 120-sentence set (83.1% before training). With language-aware chunking, English WER is {{NJ4_EN_WER_AUTO_S42}} / {{NJ4_EN_WER_AUTO_S43}} and Mandarin CER {{NJ4_ZH_CER_AUTO_S42}} / {{NJ4_ZH_CER_AUTO_S43}} (seed 42 / 43; the original model: 0.2% / 0.2% and 1.1% / 0.7%).
+> Japanese reading CER is 4.8% on our 120-sentence set (83.1% before training). With language-aware chunking, English WER is 2.1% / 2.8% and Mandarin CER 5.8% / 5.4% (seed 42 / 43; the original model: 0.2% / 0.2% and 1.1% / 0.7%).
 > JSUT was **not** used for training. Recommended inference: `chunk_max_chars: auto` (Japanese 40 chars, Chinese 10 chars, English 30 letters split at word boundaries), `stop_threshold` 0.3 (the upstream default), and reference denoising for unknown recordings. Use only voices you are authorized to clone.
 > Code: [ayutaz/Hojo-TTS-Light-V2 (dev/japanese-adaptation)](https://github.com/ayutaz/Hojo-TTS-Light-V2/tree/dev/japanese-adaptation).
 
@@ -91,7 +91,7 @@ extra_gated_button_content: "同意してアクセスする / Agree and access"
 - 学習の損失は flow matching と停止の予測です。蒸留後の DiT を、`dt=0`・`cfg=0` の flow matching でそのまま学習しました。教師モデルを使った蒸留や、CFG での学習はしていません。
 - 凍結したもの: 音響 VAE と話者エンコーダー（ECAPA）。どちらも上流と同じ重みです。
 - 学習の参照音声は、同じ声のまとまりの別の発話（同じ言語）です。
-- 学習に使った commit: `{{NJ4_TRAIN_GIT_COMMIT}}`（`hojo_jp_export.json` の `training.git_commit` と同じ）。
+- 学習に使った commit: `4e197f7`（`hojo_jp_export.json` の `training.git_commit` と同じ）。
 
 ### 1.2 tokenizer の拡張（仮名 43 字）
 
@@ -217,25 +217,26 @@ wav_en = collect_audio(synth("The weather is nice today, so let's take a walk in
 | モデル | 分割 | 読み CER（95% CI） | short | 停止の失敗 |
 |---|---|---|---:|---:|
 | 学習前 | 40 字 | 83.1%（78.8〜87.4%） | 57.0% | 5.8% |
-| **NJ4** | **40 字（`auto`）** | **{{NJ4_JA_CER_CHUNK40}}（{{NJ4_JA_CER_CHUNK40_CI}}）** | {{NJ4_JA_SHORT_CHUNK40}} | {{NJ4_JA_STOPFAIL_CHUNK40}} |
-| NJ4 | なし | {{NJ4_JA_CER_NOCHUNK}}（{{NJ4_JA_CER_NOCHUNK_CI}}） | {{NJ4_JA_SHORT_NOCHUNK}} | {{NJ4_JA_STOPFAIL_NOCHUNK}} |
+| **NJ4** | **40 字（`auto`）** | **4.8%（1.5〜9.3%）** | 15.8% | 0.8% |
+| NJ4 | なし | 6.8%（3.2〜11.5%） | 15.8% | 5.8% |
 
 - short の値のうち 2〜3 文は採点の癖によります（句点の無い「そうですね」「え?」が、読みの変換でフィラーとされて空になる）。
 
-### 3.3 未学習の話者（FLEURS ja test、158 文、40 字分割）
+### 3.3 未学習の話者（Common Voice ja の評価用の話者、69 文、40 字分割）
 
-参照は、同じ話者の別の発話です（FLEURS には話者 ID が無いので、話者埋め込みでまとめた 28 の疑似話者）。
+Common Voice ja のうち、学習から外した話者（split test）の発話です。参照は、同じ話者の別の発話です。
 
 | モデル | 参照 | 読み CER（95% CI） | SIM | 停止の失敗 |
 |---|---|---|---:|---:|
-| 目的の音声そのもの（VAE で再構成） | — | 4.8%（3.8〜6.0%） | 0.964 | — |
-| 学習前 | そのまま | 88.3%（86.5〜90.1%） | 0.946 | 8.9% |
-| NJ4 | そのまま | {{NJ4_FLEURS_CER_RAW}} | {{NJ4_FLEURS_SIM_RAW}} | {{NJ4_FLEURS_STOPFAIL_RAW}} |
-| **NJ4** | **雑音除去** | **{{NJ4_FLEURS_CER_DENOISE}}（{{NJ4_FLEURS_CER_DENOISE_CI}}）** | **{{NJ4_FLEURS_SIM_DENOISE}}** | **{{NJ4_FLEURS_STOPFAIL_DENOISE}}** |
+| 目的の音声そのもの（VAE で再構成） | — | 5.3%（3.3〜7.6%） | 0.948 | — |
+| 学習前 | そのまま | 86.8%（82.5〜91.2%） | 0.937 | 8.7% |
+| **NJ4** | **そのまま** | **5.2%（2.8〜8.0%）** | **0.914** | **5.8%** |
+| NJ4 | 雑音除去 | 6.4%（3.3〜10.4%） | 0.828 | 2.9% |
 
-- 1 行目は、ASR の誤りの床と、SIM の上限の目安です。
+- 1 行目は、ASR の誤りの床と、SIM の上限の目安です。NJ4 の読み CER は、この床と同じ水準です。
 - 学習前の SIM が高いのは、読めない音声でも参照の声質をよく写すためです。
-- FLEURS の参照の多くには背景雑音があります。雑音のある参照では、文を言い終えた後も小さな声で生成を続けやすくなります。
+- きれいな参照に雑音除去をかけると、SIM が下がります（0.914 → 0.828）。雑音除去は、背景雑音のある参照にだけ使ってください。
+- FLEURS ja は、学習データに入っていたため（5.1 節）、未学習話者の評価に使っていません。
 
 ### 3.4 英語・中国語（自作、英 41 文・中 35 文）
 
@@ -243,8 +244,8 @@ wav_en = collect_audio(synth("The weather is nice today, so let's take a walk in
 
 | 指標 | 公開重み（分割なし、seed 42 / 43） | NJ4 `auto`（seed 42 / 43） | NJ4 分割なし（seed 42） |
 |---|---|---|---:|
-| 英 WER | 0.2% / 0.2% | {{NJ4_EN_WER_AUTO_S42}} / {{NJ4_EN_WER_AUTO_S43}} | {{NJ4_EN_WER_NOCHUNK_S42}} |
-| 中 CER | 1.1% / 0.7% | {{NJ4_ZH_CER_AUTO_S42}} / {{NJ4_ZH_CER_AUTO_S43}} | {{NJ4_ZH_CER_NOCHUNK_S42}} |
+| 英 WER | 0.2% / 0.2% | 2.1% / 2.8% | 9.3% |
+| 中 CER | 1.1% / 0.7% | 5.8% / 5.4% | 34.0% |
 
 - 分割しないと、英語は長い句の後半を読み落とし、中国語は言い終えた後に止まりにくくなります。句と単語の切れ目で短く分けると直ります。
 - 英語の単語の切れ目の規則は、この評価の英文の一部を見て決めました。ほかの英文での値は確かめていません。
@@ -263,15 +264,15 @@ wav_en = collect_audio(synth("The weather is nice today, so let's take a walk in
 
 ## 4. 制限
 
-1. **英語・中国語は、分割しないと大きく劣化します。** 同じ言語の参照で、分割しないと英 WER {{NJ4_EN_WER_NOCHUNK_S42}}・中 CER {{NJ4_ZH_CER_NOCHUNK_S42}}。`chunk_max_chars: auto` で短く分けてください。評価文は英 41・中 35 文と少ない。
-2. **言語をまたいだ参照に弱い。** 日本語話者の声で英語を読ませると、英 WER {{NJ4_EN_WER_JAREF}}、中国語は CER {{NJ4_ZH_CER_JAREF}}（`auto` の分割。公開重みは分割なしで 0.2%・0.9%）。言語をまたいだ参照は学習で見ていません。
-3. **雑音のある参照では止まりにくい。** 参照に背景雑音があると、文を言い終えた後も小さな声で生成を続けます（FLEURS で停止の失敗 {{NJ4_FLEURS_STOPFAIL_RAW}}）。定常雑音の除去（`ref_denoise`）で {{NJ4_FLEURS_STOPFAIL_DENOISE}} になります。音楽や人の声のような非定常の雑音には、推論側の除去が効かない可能性があります（未検証）。
+1. **英語・中国語は、分割しないと大きく劣化します。中国語は分割しても公開重みより劣ります**（CER 5.4〜5.8%、35 文中 6〜7 文で止まらない塊がある）。 同じ言語の参照で、分割しないと英 WER 9.3%・中 CER 34.0%。`chunk_max_chars: auto` で短く分けてください。評価文は英 41・中 35 文と少ない。
+2. **言語をまたいだ参照に弱い。** 日本語話者の声で英語を読ませると、英 WER 59.7%、中国語は CER 13.5%（どちらも分割なし。公開重みは 0.2%・0.9%）。言語をまたいだ参照は学習で見ていません。
+3. **雑音のある参照では止まりにくい。** 参照に背景雑音があると、文を言い終えた後も小さな声で生成を続けます。同じ手順の前の版では、定常雑音の除去（`ref_denoise`）で止まらない失敗が大きく減りました。ただし、きれいな参照に雑音除去をかけると話者類似度が下がります（3.3 節）。音楽や人の声のような非定常の雑音には、推論側の除去が効かない可能性があります（未検証）。
 4. **長い文は分割が前提です。** 20 秒を超える発話を学習していません。
-5. **短い文が途中の間で止まることがあります。** short のカテゴリで {{NJ4_JA_SHORT_CHUNK40}}。
+5. **短い文が途中の間で止まることがあります。** short のカテゴリで 15.8%。
 6. **蒸留・CFG をしていません。** 公開の教師モデルが無いので、上流の 1-step の生徒をそのまま学習しました。上流の論文にある 10-step の教師の品質や、CFG での調整は使えません。上流の Stop-Aware RL に当たる学習もしていません。
 7. **学習データの声は演技音声に偏ります。** 日本語の約 7 割がゲーム・アニメ調の演技音声です。平読み・男性の声・電話などの収録条件は少ない。
 8. **学習データに成人向けの発話が含まれうる。** ゲーム音声のデータには、成人向けの発話を除く処理をしていません。
-9. **評価の範囲が狭い。** 日本語の読みは 120 文・1 話者の参照、未学習話者は FLEURS の 158 文です。アクセント・抑揚・自然さは、自動の指標で測っていません。
+9. **評価の範囲が狭い。** 日本語の読みは 120 文・1 話者の参照、未学習話者は Common Voice ja の 69 文です。アクセント・抑揚・自然さは、自動の指標で測っていません。
 10. **読みは Mecari に依存します。** Mecari の解析の誤りは、そのまま読みの誤りになります。
 
 ## 5. 学習データとライセンス
@@ -287,7 +288,8 @@ wav_en = collect_audio(synth("The weather is nice today, so let's take a walk in
 | 日本のゲーム音声（gol-dataset） | 202,694 | 293.3 h | 2,104 | ライセンスの記載なし。日本の著作権法 30 条の 4（情報解析）の範囲で使った |
 | MoeSpeech（moe-speech-plus 経由） | 140,160 | 217.6 h | 473 | [MoeSpeech の規約](https://huggingface.co/spaces/litagin/moe-speech-license)（著作権法 30 条の 4 の範囲に限る。モデルの公開は再配布とみなさない） |
 | [JA_Emilia_Yodas_266h](https://huggingface.co/datasets/MrDragonFox/JA_Emilia_Yodas_266h)（MrDragonFox） | 76,208 | 178.5 h | 6,531 | CC BY 4.0 |
-| Common Voice 17.0 ja（[fsicoli/common_voice_17_0](https://huggingface.co/datasets/fsicoli/common_voice_17_0) 経由） | 8,052 | 9.0 h | 1,878 | CC0 1.0 |
+| Common Voice 17.0 ja（[fsicoli/common_voice_17_0](https://huggingface.co/datasets/fsicoli/common_voice_17_0) 経由） | 8,052 | 9.0 h | 1,878 | CC0 1.0（split test の話者は学習から外し、評価に使った） |
+| FLEURS ja（[google/fleurs](https://huggingface.co/datasets/google/fleurs)） | 527 | 1.3 h | — | CC BY 4.0（評価用に取り込んだが、データの統合で学習側に入った） |
 
 - **JSUT は学習に使っていません**（このモデルの全段階で除外）。JVS も使っていません。
 - MoeSpeech からは、成人向けとみられる発話を感情スコアで除きました。ゲーム音声のデータには、その除外をしていません。
@@ -306,7 +308,7 @@ wav_en = collect_audio(synth("The weather is nice today, so let's take a walk in
 
 | データ | 用途 | 利用条件 |
 |---|---|---|
-| FLEURS ja（test） | 未学習話者の評価 | CC BY 4.0 |
+| Common Voice 17.0 ja（split test） | 未学習話者の評価 | CC0 1.0 |
 | つくよみちゃんコーパス（1 発話） | 日本語の評価の参照音声 | 配布元の規約（声を外部に出さない研究・開発の利用） |
 | 自作の評価文（日本語 120 文、英 41・中 35 文） | 読み・英中の評価 | — |
 
@@ -334,8 +336,8 @@ wav_en = collect_audio(synth("The weather is nice today, so let's take a walk in
 
 ## 7. 計算資源
 
-- 学習: {{NJ_TRAIN_COMPUTE}}
-- 費用（Vast.ai、学習と評価）: {{NJ_TRAIN_COST}}
+- 学習: NVIDIA H100 NVL（94GB）1 枚で約 8.6 時間（NJ1 4.8 時間、NJ2・NJ3 各約 1.3 時間、NJ4 0.6 時間）。batch 16、K=4（1 フレームあたりの t のサンプル数）
+- 費用（Vast.ai、学習と評価）: $36.64（H100 NVL 1 台、約 11.5 時間。データの転送と評価を含む）
 
 ## 8. 謝辞・引用
 
@@ -348,7 +350,7 @@ wav_en = collect_audio(synth("The weather is nice today, so let's take a walk in
   - AISHELL-3: Shi et al., "AISHELL-3: A Multi-speaker Mandarin TTS Corpus and the Baselines", arXiv:2010.11567。
   - Common Voice: Ardila et al., "Common Voice: A Massively-Multilingual Speech Corpus", LREC 2020。
   - MoeSpeech: [litagin/moe-speech](https://huggingface.co/datasets/litagin/moe-speech)。
-- 評価: FLEURS（Conneau et al., arXiv:2205.12446）。
+- FLEURS: Conneau et al., "FLEURS: Few-shot Learning Evaluation of Universal Representations of Speech", arXiv:2205.12446（学習データの一部）。
 - 評価の参照音声: ■つくよみちゃんコーパス（CV.夢前黎） https://tyc.rei-yumesaki.net/material/corpus/
 
 ## English
@@ -357,6 +359,6 @@ wav_en = collect_audio(synth("The weather is nice today, so let's take a walk in
 
 - **Usage.** The repository loads with the upstream `infer.py` (CUDA) and `onnx/infer.py` (CPU) as is. Japanese text must be converted to the D-style katakana + accent notation with `hojo_jp.text` (Mecari). For chunking and reference denoising, use `hojo_jp` from the [fork](https://github.com/ayutaz/Hojo-TTS-Light-V2/tree/dev/japanese-adaptation) (section 2).
 - **Recommended settings.** `chunk_max_chars: auto`, `stop_threshold` 0.3, `ref_denoise` for references that are not studio recordings.
-- **Training data.** Japanese: game speech (gol-dataset) and MoeSpeech (both used under Japanese Copyright Act Art. 30-4), JA_Emilia_Yodas_266h (CC BY 4.0), Common Voice 17.0 ja (CC0). English/Chinese replay: Emilia-YODAS EN/ZH (CC BY 4.0), LibriTTS-R (CC BY 4.0), AISHELL-3 (Apache 2.0). **JSUT and JVS were not used.** No audio, features or speaker identities from the training data are distributed.
+- **Training data.** Japanese: game speech (gol-dataset) and MoeSpeech (both used under Japanese Copyright Act Art. 30-4), JA_Emilia_Yodas_266h (CC BY 4.0), Common Voice 17.0 ja (CC0), FLEURS ja (CC BY 4.0, 527 utterances). English/Chinese replay: Emilia-YODAS EN/ZH (CC BY 4.0), LibriTTS-R (CC BY 4.0), AISHELL-3 (Apache 2.0). **JSUT and JVS were not used.** No audio, features or speaker identities from the training data are distributed.
 - **License.** Fine-tuned weights (LM, DiT, their ONNX exports, the tokenizer extension): **non-commercial use only** under [LICENSE.md](LICENSE.md) (based on CC BY-NC 4.0 with additional use restrictions). Unchanged upstream components (audio VAE, speaker encoder): Apache License 2.0 ([LICENSE-APACHE-2.0.txt](LICENSE-APACHE-2.0.txt)). Code: Apache 2.0. See [NOTICE.md](NOTICE.md) for attribution.
 - **Prohibited use.** Voice cloning or impersonation without the speaker's explicit and lawful consent, fraud, misinformation, identifying or reproducing any speaker, character or voice actor in the training data (including re-identifying Common Voice contributors), and any use prohibited by the upstream model. Disclose synthetic speech where listeners might mistake it for a real recording.

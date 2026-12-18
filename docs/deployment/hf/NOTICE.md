@@ -37,12 +37,13 @@ This repository contains a modified version of HojoAI's released weights. It is 
   Ardila et al., "Common Voice: A Massively-Multilingual Speech Corpus", LREC 2020.
 - **MoeSpeech** (via moe-speech-plus) — used under the [MoeSpeech LICENSE](https://huggingface.co/spaces/litagin/moe-speech-license) (Japanese Copyright Act Art. 30-4 only).
 - **Japanese game speech** (gol-dataset) — used under Japanese Copyright Act Art. 30-4.
+- **FLEURS, Japanese** (527 utterances) — [google/fleurs](https://huggingface.co/datasets/google/fleurs), CC BY 4.0.
+  Conneau et al., "FLEURS: Few-shot Learning Evaluation of Universal Representations of Speech", arXiv:2205.12446.
 
 No audio, transcripts, features or speaker identities from these datasets are distributed. JSUT and JVS were not used for training.
 学習データの音声・書き起こし・特徴量・話者の対応は配布しません。JSUT と JVS は学習に使っていません。
 
 ## 評価だけに使ったもの / Evaluation only (not used for training)
 
-- **FLEURS** (ja_jp test) — [google/fleurs](https://huggingface.co/datasets/google/fleurs), CC BY 4.0. Conneau et al., arXiv:2205.12446.
 - **つくよみちゃんコーパス** — one utterance used as the reference voice in evaluation.
   ■つくよみちゃんコーパス（CV.夢前黎） https://tyc.rei-yumesaki.net/material/corpus/

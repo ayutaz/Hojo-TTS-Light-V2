@@ -275,7 +275,11 @@ class Suite:
             self._synths[name] = load_synthesizer(spec, opts)
             self.log(f"[final] loaded {name} ({spec}) in {time.perf_counter() - t0:.1f}s")
         synth = self._synths[name]
-        chunk_opts = dict((self.cfg.get("synth") or {}).get("chunk") or {})
+        # system の chunk（例 {clause_end: period}）は synth.chunk に重ねる
+        chunk_opts = {
+            **dict((self.cfg.get("synth") or {}).get("chunk") or {}),
+            **dict(self.system(name).get("chunk") or {}),
+        }
         n = int(chunk_max_chars) if chunk_max_chars else None
         synth.chunking = make_chunk_config(
             n if n and n > 0 else None,
@@ -548,7 +552,8 @@ def task_en_zh(s: Suite, systems: Sequence[str], force: bool) -> None:
             continue
         sys_cfg = s.system(name)
         run_multilingual(
-            s.synth(name, chunk_max_chars=None),
+            # 既定は分割なし。en_zh.chunk_max_chars で英中も句の切れ目で分けて合成できる
+            s.synth(name, chunk_max_chars=t.get("chunk_max_chars")),
             eval_set,
             asr=asr,
             out_dir=out,

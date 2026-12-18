@@ -31,6 +31,7 @@ from ..chunking import (
     ChunkConfig,
     make_chunk_config,
 )
+from ..quiet_stop import QuietStopConfig, make_quiet_stop_config, quiet_stop
 from . import _common
 
 ONNX_FILES = (
@@ -56,6 +57,7 @@ class HojoOnnxSynthesizer:
         backends: dict[str, bool],
         chunking: ChunkConfig | None = None,
         ref_denoise: bool = False,
+        quiet_stop: QuietStopConfig | None = None,
     ) -> None:
         self.model = model
         self.engine = engine
@@ -67,6 +69,7 @@ class HojoOnnxSynthesizer:
         self.backends = backends
         self.chunking = chunking  # None: no chunked synthesis (the original behaviour)
         self.ref_denoise = bool(ref_denoise)  # 参照音声の雑音除去（_common.prepare_reference）
+        self.quiet_stop = quiet_stop  # None: 無音による打ち切りなし（hojo_jp.eval.quiet_stop）
         self.device = "cpu"
         wav_encoder = getattr(model, "wav_encoder", None)
         self.sample_rate = int(getattr(wav_encoder, "sample_rate", _common.SAMPLE_RATE))
@@ -83,7 +86,10 @@ class HojoOnnxSynthesizer:
             **{f"onnx_{k}": v for k, v in self.backends.items()},
             **self.generation,
             "ref_denoise": self.ref_denoise,
+            "quiet_stop": self.quiet_stop is not None,
         }
+        if self.quiet_stop is not None:
+            out.update(self.quiet_stop.describe())
         if self.chunking is not None:
             out.update(self.chunking.describe())
         return out
@@ -103,10 +109,13 @@ class HojoOnnxSynthesizer:
         self.last_metrics = {}
         if self.chunking is not None:
             return self._chunked(text, ref, use_seed)
-        return self._stream(text, ref, use_seed)
+        return self._dispatch(text, ref, use_seed)
 
     def _dispatch(self, text: str, ref: str, seed: int | None) -> Iterator[np.ndarray]:
-        return self._stream(text, ref, seed)
+        stream = self._stream(text, ref, seed)
+        if self.quiet_stop is None:
+            return stream
+        return quiet_stop(stream, self.quiet_stop, self.last_metrics)
 
     def _chunked(self, text: str, ref: str, seed: int | None) -> np.ndarray:
         """分割合成: 塊ごとに同じ経路で合成し、``last_metrics`` は塊ごとのものをまとめる。"""
@@ -170,6 +179,7 @@ def create(
     chunk_clause_end: str = "none",
     chunk_text_format: str = "auto",
     ref_denoise: bool = False,
+    quiet_stop: bool | dict[str, Any] | None = None,
 ) -> HojoOnnxSynthesizer:
     """Load Hojo-TTS-Light V2 for the CPU / ONNX Runtime path and return a Synthesizer.
 
@@ -194,6 +204,9 @@ def create(
         ref_denoise: 参照音声に雑音除去（noisereduce の定常雑音モード、EXP-009）をかけてから
             使う（既定 ``False``）。背景雑音のある未知の録音を参照にするときは有効にする。結果は
             ``~/.cache/hojo_jp/ref_denoise``（``$HOJO_JP_REF_DENOISE_CACHE``）に残す。
+        quiet_stop: 無音による打ち切り（既定 ``None`` = 無効、``True`` = 既定値、dict = 設定）。
+            生成した音が静かなまま続いたら、停止ヘッドを待たずに止める
+            （:mod:`hojo_jp.eval.quiet_stop`）。
     """
     _common.check_choice("diffusion_steps", int(diffusion_steps), (1,))
     chunking = make_chunk_config(
@@ -258,6 +271,7 @@ def create(
         backends=backends,
         chunking=chunking,
         ref_denoise=bool(ref_denoise),
+        quiet_stop=make_quiet_stop_config(quiet_stop),
     )
 
 

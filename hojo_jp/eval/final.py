@@ -7,8 +7,8 @@
   :mod:`hojo_jp.eval.official_bench`。
 * ``reading``: hojo_ja_cat_v1（120 文、D 案入力）の読み CER。分割合成の上限ごとに 1 回。
   :func:`hojo_jp.eval.runner.run_evaluation`。
-* ``zeroshot_fleurs`` / ``zeroshot_gol``: 学習に入っていない話者（FLEURS ja の test、gol の
-  held-out ゲーム = split test）。参照音声は同じ話者の別発話（:mod:`hojo_jp.eval.sets.zeroshot`。
+* ``zeroshot_fleurs`` / ``zeroshot_gol`` / ``zeroshot_cv``: 学習に入っていない話者（FLEURS ja の test、gol の
+  held-out ゲーム = split test、Common Voice ja の split test）。参照音声は同じ話者の別発話（:mod:`hojo_jp.eval.sets.zeroshot`。
   学習データには音声が無いので、目的・参照とも保存済みの VAE latent を VAE で戻した音声）。
   CER（runner）と話者類似度 SIM（評価用の話者モデル。:func:`score_sim`）。``gt``（目的発話の
   VAE 再構成）も同じ手順で測り、ASR の床と SIM の上限の目安にする。
@@ -56,6 +56,7 @@ TASK_ORDER: tuple[str, ...] = (
     "reading",
     "zeroshot_fleurs",
     "zeroshot_gol",
+    "zeroshot_cv",
     "en_zh",
 )
 ZEROSHOT_PREFIX = "zeroshot_"

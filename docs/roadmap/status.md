@@ -2,6 +2,12 @@
 
 ## いまの段階
 
+**2026-12-18: 公開に向けて、JSUT を除いて学び直している（NJ1→NJ4）。** 利用者の指示で、公開するモデルの学習に JSUT を使わない。J1〜J4 はすべて JSUT（6,889 発話・8.7 h）を含むので、上流の公開重みから同じ手順で学び直す（configs/train/nj*.yaml、`exclude_sources`）。
+- 台: H100 NVL（66544869、$3.25/時）。NJ1 は 2026-12-18 04:30 UTC 開始、約 7.7 step/秒。NJ1〜NJ4 と評価で約 10 時間の見込み。
+- NJ1 のデータ: 413,071 発話（JSUT 6,907 を除外したことをログで確認）。
+- 公開の決定（利用者、2026-12-18）: HF の `ayousanz/Hojo-TTS-Light-V2-ja`、public＋gated、非商用のライセンス。コードは GitHub の fork に push する。利用条件の確認は deployment/license-review.md、手順は deployment/hf-upload.md。
+
+
 日本語化の学習は J4 まで終わり、**J4 を最終モデルとする**（EXP-011）。
 
 - **J4 の推奨設定:** `chunk_max_chars: auto`（日本語 40 字・中国語 10 字・英語 30 字で単語でも分ける、EXP-013）、`stop_threshold` 0.3（0.8 は未学習話者で逆効果、EXP-012）、未知の録音を参照にするときは参照の雑音除去（`ref_denoise`）。

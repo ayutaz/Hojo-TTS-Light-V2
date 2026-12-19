@@ -106,20 +106,7 @@ sf.write("out.wav", collect_audio(synth(text)), synth.sample_rate)  # 24 kHz
 - 上流の公開重み（revision `5a9774bb`）から 4 段で継続学習しました（日本語 → 英中を少し混ぜる → 英中を 20% に → 無音を足さずに止める学習）。H100 1 枚で約 8.6 時間です。
 - tokenizer に、上流に無かった仮名 43 字を足しました。
 
-**学習データ**（音声・特徴量・話者の対応は配布しません。**JSUT・JVS は使っていません**）
-
-| データ | 時間 | 利用条件 |
-|---|---:|---|
-| 日本のゲーム音声（gol-dataset） | 293 h | 著作権法 30 条の 4 の範囲で利用 |
-| MoeSpeech（moe-speech-plus 経由） | 218 h | [MoeSpeech の規約](https://huggingface.co/spaces/litagin/moe-speech-license) |
-| [JA_Emilia_Yodas_266h](https://huggingface.co/datasets/MrDragonFox/JA_Emilia_Yodas_266h) | 179 h | CC BY 4.0 |
-| Common Voice 17.0 ja | 9 h | CC0 1.0 |
-| FLEURS ja | 1.3 h | CC BY 4.0 |
-| Emilia-YODAS EN・ZH（[Amphion/Emilia-Dataset](https://huggingface.co/datasets/Amphion/Emilia-Dataset)） | 71 h | CC BY 4.0 |
-| LibriTTS-R | 46 h | CC BY 4.0 |
-| AISHELL-3 | 38 h | Apache 2.0 |
-
-帰属表示の詳細は [NOTICE.md](NOTICE.md) にあります。
+学習データの帰属表示は [NOTICE.md](NOTICE.md) にあります。
 
 ## 制限
 

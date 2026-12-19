@@ -91,6 +91,9 @@ class ChunkConfig:
     clause_end: ClauseEnd = "none"
     text_format: TextFormat = "auto"
     split_words: bool = False  # 生テキストで、上限を超える句を単語の切れ目（空白）でも分ける
+    # 上限に収まる文どうしも詰めず、文ごとに 1 つの塊にする（日本語の auto。短い 2 文を 1 つの塊で
+    # 合成すると、言い終えた後に止まらない失敗が増える）
+    sentence_per_chunk: bool = False
 
     def __post_init__(self) -> None:
         if isinstance(self.max_chars, bool) or int(self.max_chars) < 1:
@@ -110,6 +113,7 @@ class ChunkConfig:
             "chunk_clause_end": self.clause_end,
             "chunk_text_format": self.text_format,
             "chunk_split_words": bool(self.split_words),
+            "chunk_sentence_per_chunk": bool(self.sentence_per_chunk),
         }
 
 
@@ -142,7 +146,7 @@ class AutoChunkConfig:
 
 #: ``auto`` の言語ごとの設定（EXP-013 で決めた値）。
 AUTO_PRESETS: dict[str, dict[str, Any]] = {
-    "ja": {"max_chars": 40, "clause_end": "none", "split_words": False},
+    "ja": {"max_chars": 40, "clause_end": "none", "split_words": False, "sentence_per_chunk": True},
     "zh": {"max_chars": 10, "clause_end": "period", "split_words": False},
     "en": {"max_chars": 30, "clause_end": "none", "split_words": True},
 }
@@ -370,6 +374,7 @@ def split_text(
     clause_end: str = "none",
     text_format: str = "auto",
     split_words: bool = False,
+    sentence_per_chunk: bool = False,
 ) -> list[TextChunk]:
     """``text`` を ``max_chars`` 字以下の塊に分ける（モジュールの docstring を参照）。
 
@@ -382,7 +387,7 @@ def split_text(
     if int(max_chars) < 1:
         raise ValueError(f"max_chars must be >= 1, got {max_chars!r}")
     total = count_chars(text)
-    if total <= max_chars:
+    if total <= max_chars and not sentence_per_chunk:
         return [TextChunk(text, "end", total)]
     fmt = detect_format(text) if text_format == "auto" else text_format
     pauses = PAUSE_D if fmt == "D" else PAUSE_RAW
@@ -398,7 +403,11 @@ def split_text(
 
     for sentence in split_sentences(text):
         if count_chars(sentence) <= max_chars:
-            whole.append(sentence)
+            if sentence_per_chunk:
+                flush_whole()
+                pieces.append((sentence, "sentence"))
+            else:
+                whole.append(sentence)
             continue
         flush_whole()
         clauses = _pack(_split_clauses(sentence, pauses), max_chars)
@@ -532,6 +541,7 @@ def synthesize_in_chunks(
         clause_end=config.clause_end,
         text_format=config.text_format,
         split_words=config.split_words,
+        sentence_per_chunk=config.sentence_per_chunk,
     )
     wavs: list[np.ndarray] = []
     infos: list[Mapping[str, Any]] = []

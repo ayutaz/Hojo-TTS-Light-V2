@@ -408,3 +408,23 @@ def test_auto_chunk_config_picks_settings_by_language() -> None:
     assert (en.max_chars, en.clause_end, en.split_words) == (30, "none", True)
     assert auto.resolve("マ'ドオ。").max_chars == 40
     assert make_chunk_config(None) is None and make_chunk_config(0) is None
+
+
+def test_japanese_auto_puts_each_sentence_in_its_own_chunk() -> None:
+    """短い 2 文を 1 つの塊にすると止まりにくい（2026-12-19、NJ4）。日本語の auto は文ごとに分ける。"""
+    from hojo_jp.eval.chunking import make_chunk_config, split_text
+
+    d = "キョ'ーワ/トテモイ'ー/テ'ンキデスネ。スコ'シ/サンポニ/デカケマショ'ーカ。"
+    cfg = make_chunk_config("auto").resolve(d)
+    assert cfg.sentence_per_chunk and cfg.describe()["chunk_sentence_per_chunk"] is True
+    chunks = split_text(d, cfg.max_chars, sentence_per_chunk=True)
+    assert [c.text for c in chunks] == [
+        "キョ'ーワ/トテモイ'ー/テ'ンキデスネ。",
+        "スコ'シ/サンポニ/デカケマショ'ーカ。",
+    ]
+    assert [c.boundary for c in chunks] == ["sentence", "end"]
+    # 1 文だけならそのまま。既定（詰める）は今までどおり
+    assert [c.text for c in split_text("ヤッタ。", 40, sentence_per_chunk=True)] == ["ヤッタ。"]
+    assert len(split_text(d, 40)) == 1
+    en = make_chunk_config("auto").resolve("We walked. It rained.")
+    assert not en.sentence_per_chunk

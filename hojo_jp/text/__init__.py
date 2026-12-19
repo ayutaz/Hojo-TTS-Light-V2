@@ -40,6 +40,7 @@ from .render import (
     render,
     render_tagged,
 )
+from .sentences import split_sentences, to_synth_text
 
 __all__ = [
     "SCHEMA_VERSION",
@@ -63,6 +64,8 @@ __all__ = [
     "read_jsonl",
     "render",
     "render_tagged",
+    "split_sentences",
     "symbols",
+    "to_synth_text",
     "write_jsonl",
 ]

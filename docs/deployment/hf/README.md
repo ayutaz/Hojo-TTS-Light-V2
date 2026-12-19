@@ -43,7 +43,7 @@ hf download ayousanz/Hojo-TTS-Light-V2-ja --local-dir ../Hojo-TTS-Light-V2-ja
 import soundfile as sf
 from hojo_jp.eval.adapters import hojo_torch  # CPU は hojo_onnx（同じ引数）
 from hojo_jp.eval.synth import collect_audio
-from hojo_jp.text import analyze, render_tagged
+from hojo_jp.text import to_synth_text
 
 synth = hojo_torch.create(
     model_dir="../Hojo-TTS-Light-V2-ja",
@@ -51,12 +51,12 @@ synth = hojo_torch.create(
     chunk_max_chars="auto",  # 言語に合わせて短く分けて合成する
     stop_threshold=0.3,
 )
-text = render_tagged(analyze("今日はいい天気ですね。"), "D").text  # キョ'ーワ/イ'ー/テ'ンキデスネ。
+text = to_synth_text("今日はいい天気ですね。")  # 文ごとに解析して D 案にする: キョ'ーワ/イ'ー/テ'ンキデスネ。
 sf.write("out.wav", collect_audio(synth(text)), synth.sample_rate)  # 24 kHz
 ```
 
 **推奨設定**
-- `chunk_max_chars="auto"`: 日本語 40 字、中国語 10 字、英語 30 字で分けて合成します。分けないと、長い文や英中で読み落としや止まらない失敗が増えます。
+- `chunk_max_chars="auto"`: 日本語は 1 文ずつ（長い文は 40 字まで）、中国語は 10 字、英語は 30 字で分けて合成します。分けないと、長い文や英中で読み落としや止まらない失敗が増えます。
 - 参照は、合成する文と同じ言語の話者にします。
 - 参照に背景雑音があるときだけ `ref_denoise=True` を付けます。きれいな録音に付けると、声の似かたが下がります。
 

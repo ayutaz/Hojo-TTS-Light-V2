@@ -2,7 +2,7 @@
 
 - 作成: 2026-12-18
 - 道具: `scripts/deploy/make_hf_upload.py`（テストは `tests/deploy/`）
-- 関係する文書: [publish-checklist.md](publish-checklist.md)（何を上げるか・何を決めるか）、[export.md](export.md)（書き出しの中身）、[hf/](hf/)（HF に置くカード・ライセンス。印の一覧は [hf/PLACEHOLDERS.md](hf/PLACEHOLDERS.md)）
+- 関係する文書: [publish-checklist.md](publish-checklist.md)（何を上げるか・何を決めるか）、[export.md](export.md)（書き出しの中身）、[hf/](hf/)（HF に置くカード・ライセンス）
 
 この道具は、`python -m hojo_jp.export package` の書き出しから「上げてよいファイル」だけを別のディレクトリ（staging）に集めて、安全確認をする。**アップロードはしない**。HF にもほかの外部にも書き込まず、ネットワークにも触れない。公開は publish-checklist.md 7 章の承認を得てから、別の手順で行う。
 
@@ -26,7 +26,7 @@
 | `--export` | 書き出しのディレクトリ。読むだけで、書き換えない |
 | `--out` | staging。無いか空であること（上書きしない）。`--export` の中には置けない |
 | `--card` | `README.md` にする md。書き出しの `README.md`（上流のカードのコピー）は使わない。公開するカードは `docs/deployment/hf/README.md` |
-| `--extra` | staging の直下に同じ名前で置くファイル。複数回指定できる。拡張子は `.md`・`.txt` だけ（`EXTRA_ALLOWED_EXTS`）。書き出しから来る名前（`README.md`・`config.json` など）と隠しファイルは使えない。同じ名前を 2 回渡すとエラー。書き出しに同名のファイルがあれば、そちらは上げずに `--extra` を置く（報告の `excluded` に `replaced_by_extra`）。`docs/deployment/hf/PLACEHOLDERS.md` は渡さない |
+| `--extra` | staging の直下に同じ名前で置くファイル。複数回指定できる。拡張子は `.md`・`.txt` だけ（`EXTRA_ALLOWED_EXTS`）。書き出しから来る名前（`README.md`・`config.json` など）と隠しファイルは使えない。同じ名前を 2 回渡すとエラー。書き出しに同名のファイルがあれば、そちらは上げずに `--extra` を置く（報告の `excluded` に `replaced_by_extra`）。`docs/deployment/（公開時に削除。数値はカードと EXP-014） は渡さない |
 | `--git-commit` | `hojo_jp_export.json` の `training.git_commit` が `null` のときに入れる sha。すでに値があれば書き換えない（違えば警告） |
 | `--drop` | 上げない相対パス。ファイルかディレクトリ。複数回指定できる。当たるファイルが無いとエラー（打ち間違いを防ぐ） |
 | `--copy` | ハードリンクでなくコピーする（ディスクを書き出しと同じだけ使う） |

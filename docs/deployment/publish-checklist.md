@@ -2,7 +2,7 @@
 
 - 作成: 2026-12-17、更新: 2026-12-18（利用者の決定と [license-review.md](license-review.md) の結論を反映）
 - 対象: **NJ4（`nj4_stop_step15000`）** の HF への公開。J4（`j4_stop_step15000`）は JSUT を含むので公開しない（2026-12-18 利用者の決定）。
-- HF に置くファイル: [hf/](hf/)（`README.md` がモデルカード、`LICENSE.md`・`LICENSE-APACHE-2.0.txt`・`NOTICE.md`）。評価の数値は NJ4 の評価待ちで、印の一覧は [hf/PLACEHOLDERS.md](hf/PLACEHOLDERS.md)。J4 の下書きは [model-card-draft.md](model-card-draft.md)。
+- HF に置くファイル: [hf/](hf/)（`README.md` がモデルカード、`LICENSE.md`・`LICENSE-APACHE-2.0.txt`・`NOTICE.md`）。評価の数値は NJ4 の評価で埋めた（EXP-014）。J4 の下書きは [model-card-draft.md](model-card-draft.md)。
 - 公開（HF への upload、リポジトリの public 化）は、この一覧を全部埋めて**利用者の承認を得てから**行う（AGENTS.md「確認が要る操作」）。
 
 ## 1. ライセンス
@@ -75,7 +75,7 @@
 
 ## 6. カードの数値の確認
 
-- hf/README.md の NJ4 の数値は、NJ4 の評価がまだ無いので `{{NJ4_...}}` の印にした（一覧と J4 の参考値は [hf/PLACEHOLDERS.md](hf/PLACEHOLDERS.md)）。`make_hf_upload.py` は印が残っていると失敗する。
+- hf/README.md の NJ4 の数値は、NJ4 の評価がまだ無いので `{{NJ4_...}}` の印にした（2026-12-19 に埋め、印の一覧は消した）。`make_hf_upload.py` は印が残っていると失敗する。
 - 「学習前」「VAE で再構成」「公開重み」の値は EXP-006・EXP-013 から写した。公開前に、もう一度元の表と照らす。
 - 以下は J4 の下書き（model-card-draft.md）での注記。
 - 下書きで「要確認」にした点:
@@ -99,3 +99,4 @@
 
 - 2026-12-19: `ayousanz/Hojo-TTS-Light-V2-ja` に NJ4（`nj4_stop_step15000`、学習 commit 4e197f7）を上げた。33 ファイル、約 2.4 GB。private で上げて HF の中身を staging と照合（一覧・大きさ・LFS の sha256 が一致）し、gated（auto）を有効にしてから public にした。
 - 未決のまま残した項目: gol の出どころの記録（2-1）、gol の成人向け発話の扱い（2-2。カードには「含まれうる」と記載）。
+- 2026-12-19: 利用者の指示で、モデルカードを簡潔にした（概要・使い方・推奨設定・評価・学習データ・制限・禁止事項）。詳しい評価は EXP-014 へのリンクにした。

@@ -7,7 +7,7 @@
         --export ~/hojo-vast-runs/.../nj4_stop_step15000 \
         --out /path/to/hfstage_nj4 \
         --card docs/deployment/hf/README.md \
-        --extra docs/deployment/hf/LICENSE.md \
+        \
         --extra docs/deployment/hf/LICENSE-APACHE-2.0.txt \
         --extra docs/deployment/hf/NOTICE.md \
         --git-commit <sha> --drop cuda/locenc --report hfstage_report.json

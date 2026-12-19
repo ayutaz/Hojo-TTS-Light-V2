@@ -1,7 +1,5 @@
 ---
-license: other
-license_name: hojo-tts-light-v2-ja-nc
-license_link: LICENSE.md
+license: apache-2.0
 language:
 - ja
 - en
@@ -17,31 +15,6 @@ tags:
 - flow-matching
 - speech-synthesis
 - continued-pretraining
-- non-commercial
-extra_gated_heading: "利用条件への同意 / Acknowledge the license"
-extra_gated_description: "非商用に限るモデルです。下の条件に同意すると、すぐにダウンロードできます（自動承認）。 / Non-commercial model. Access is granted automatically after you agree."
-extra_gated_prompt: >-
-  このモデルの学習した重みは、非商用に限って利用できます（[LICENSE.md](LICENSE.md)、CC BY-NC 4.0 に準じた条件と追加の禁止事項）。
-  上流から変えずに含めている部分（音響 VAE・話者エンコーダー）は Apache License 2.0 です。
-  This model's fine-tuned weights are licensed for non-commercial use only under the terms in
-  [LICENSE.md](LICENSE.md) (based on CC BY-NC 4.0, with additional use restrictions).
-  Components copied unchanged from the upstream model (audio VAE, speaker encoder) remain under the Apache License 2.0.
-  This is not an official HojoAI release.
-extra_gated_fields:
-  "利用目的 / Intended use":
-    type: select
-    options:
-    - "研究 / Research"
-    - "教育 / Education"
-    - "個人の非商用の利用 / Personal non-commercial use"
-    - label: "その他（非商用） / Other (non-commercial)"
-      value: other
-  "非商用の目的に限って使う / I will use this model and its outputs for non-commercial purposes only": checkbox
-  "本人の明示的な同意の無い声の複製・なりすまし・詐欺・偽情報に使わない / I will not use it to clone or impersonate any voice without the speaker's explicit and lawful consent, or for fraud or misinformation": checkbox
-  "学習データの話者・キャラクター・声優を特定しようとせず、その声の再現を目的にしない / I will not try to identify, or aim to reproduce the voice of, any speaker, character or voice actor in the training data": checkbox
-  "聞き手が実際の録音と取り違えうる場面では、合成音声であることを示す / I will disclose synthetic speech where listeners might mistake it for a real recording": checkbox
-  "LICENSE ファイルの条件に同意する / I agree to the terms in the LICENSE file": checkbox
-extra_gated_button_content: "同意してアクセスする / Agree and access"
 ---
 
 # Hojo-TTS-Light-V2-ja
@@ -49,11 +22,11 @@ extra_gated_button_content: "同意してアクセスする / Agree and access"
 [HojoAI/Hojo-TTS-Light-V2](https://huggingface.co/HojoAI/Hojo-TTS-Light-V2) を、日本語を話せるように継続学習したモデルです。参照音声の声で読み上げます（ゼロショット）。英語・中国語も話せます。
 
 - **HojoAI の公式の配布物ではありません。** 上流の重み（Apache 2.0）を改変したものです。
-- **非商用に限ります**（[LICENSE.md](LICENSE.md)）。上流から変えていない VAE・話者エンコーダーは Apache 2.0 です。
+- **Apache License 2.0** です（商用利用できます。[LICENSE-APACHE-2.0.txt](LICENSE-APACHE-2.0.txt)）。
 - 構成は上流と同じです。上流の `infer.py`（CUDA）と `onnx/infer.py`（CPU）でそのまま読めます。
 - 学習・評価のコード: [ayutaz/Hojo-TTS-Light-V2（dev/japanese-adaptation）](https://github.com/ayutaz/Hojo-TTS-Light-V2/tree/dev/japanese-adaptation)
 
-> A community continued-training of HojoAI/Hojo-TTS-Light-V2 for Japanese (not an official HojoAI release). Non-commercial use only. Japanese text must be converted to katakana + accent notation with the Mecari frontend (`hojo_jp.text`). Use only voices you are authorized to clone.
+> A community continued-training of HojoAI/Hojo-TTS-Light-V2 for Japanese (not an official HojoAI release). Apache License 2.0; commercial use is allowed. Japanese text must be converted to katakana + accent notation with the Mecari frontend (`hojo_jp.text`). Use only voices you are authorized to clone.
 
 ## 使い方
 
@@ -63,7 +36,6 @@ extra_gated_button_content: "同意してアクセスする / Agree and access"
 git clone -b dev/japanese-adaptation https://github.com/ayutaz/Hojo-TTS-Light-V2
 cd Hojo-TTS-Light-V2
 uv sync --extra jp --extra eval
-hf auth login   # 利用条件に同意したアカウント
 hf download ayousanz/Hojo-TTS-Light-V2-ja --local-dir ../Hojo-TTS-Light-V2-ja
 ```
 
@@ -108,11 +80,11 @@ sf.write("out.wav", collect_audio(synth(text)), synth.sample_rate)  # 24 kHz
 
 学習データの帰属表示は [NOTICE.md](NOTICE.md) にあります。
 
-## 禁止事項
+## 利用上の注意
 
-- 本人の明示的で適法な同意の無い声の複製・なりすまし、詐欺、偽情報への利用。
-- 学習データの話者・キャラクター・声優を特定すること、その声の再現を目的にすること。
-- 商用の利用。上流が禁じる利用。
+- 本人の明示的で適法な同意の無い声の複製・なりすまし、詐欺、偽情報に使わないでください。
+- 学習データの話者・キャラクター・声優を特定したり、その声の再現を目的にしたりしないでください。
+- 上流（HojoAI/Hojo-TTS-Light-V2）の利用上の注意にも従ってください。
 
 聞き手が実際の録音と取り違えうる場面では、合成音声であることを示してください。
 

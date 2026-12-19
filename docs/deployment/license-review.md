@@ -396,3 +396,8 @@ in the training data, or to identify Common Voice contributors.
 | moe-speech-plus に litagin 氏の許諾があるか | カードに記載なし |
 | つくよみちゃんを参照にしたゼロショット合成の扱い | 規約は直接扱っていない。デモに使うなら、配布元への問い合わせが要る |
 | 上流のコーデックの学習データ（LEMAS・HiFiTTS-2・FLEURS-R）の条件 | 調べていない（上流の責任の範囲。重みは Apache 2.0 として受け取る） |
+
+## 追記（ライセンスの変更）
+
+- 2026-12-19: 利用者の判断で、gol と MoeSpeech の扱い（license-review.md 2・3 章）は問題ないとし、**モデル全体を Apache License 2.0（商用利用可）にし、gate も外した**。`LICENSE.md`（非商用の条件）は消した。カードの「利用上の注意」は、法的な拘束力の無いお願い。
+- 残るリスク: 上流の README のライセンス節が未確定（TODO）であること、上流の学習データに非商用の Emilia が含まれること（license-review.md 1 章）。

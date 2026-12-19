@@ -72,7 +72,7 @@ FLEURS が学習に入っていた（下の「分かったこと」1）ので、
 
 ## 公開（2026-12-19、利用者の承認による）
 
-- HF: [ayousanz/Hojo-TTS-Light-V2-ja](https://huggingface.co/ayousanz/Hojo-TTS-Light-V2-ja)。public、gated（自動承認。利用条件への同意を求める）。ライセンスは非商用に限る独自の条件（`LICENSE.md`）。上流から変えない VAE・話者エンコーダーは Apache 2.0。
+- HF: [ayousanz/Hojo-TTS-Light-V2-ja](https://huggingface.co/ayousanz/Hojo-TTS-Light-V2-ja)。public。当初は gated（自動承認）・非商用の独自の条件で公開し、同日、利用者の判断で Apache License 2.0（商用利用可）・gate なしに変えた。
 - 上げたもの: `scripts/deploy/make_hf_upload.py` で作った 33 ファイル・約 2.4 GB（安全確認はすべて通過）。アップロード後、HF のファイル一覧・大きさ・LFS の sha256 が staging と一致することを確かめた。未ログインでは一覧が見え、ダウンロードは 401（同意が要る）。
 - アップロードは Mac から行った（書き込みのトークンを借りた台に置かないため）。
 - カードの確定版: docs/deployment/hf/README.md。

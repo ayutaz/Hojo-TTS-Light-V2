@@ -20,7 +20,7 @@ This repository contains a modified version of HojoAI's released weights. It is 
   - `hojo_jp_export.json`: 書き出しの記録（新しいファイル）。/ Export record (new file).
 - 変えていないもの / Unchanged (Apache License 2.0): `cuda/audio_vae/`、`cuda/speaker_encoder/`（含める場合は `cuda/locenc/`）、`onnx/audio_vae_*`。
 - 上流には NOTICE のファイルがありません。/ The upstream project has no NOTICE file.
-- 学習した部分の利用条件は `LICENSE.md`（非商用）です。/ The fine-tuned components are licensed under `LICENSE.md` (non-commercial).
+- 学習した部分も Apache License 2.0 で配布します（商用利用できます）。/ The fine-tuned components are also distributed under the Apache License 2.0 (commercial use allowed).
 
 ## 学習データの帰属表示 / Training data attribution
 

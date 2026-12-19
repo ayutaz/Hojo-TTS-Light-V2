@@ -11,7 +11,7 @@
 |---|---|---|---|
 | 1-1 | 上流の重みのライセンス | **Apache 2.0 として再配布・改変してよい（表記上）。** HF の `license: apache-2.0` は最初の版から一貫している。GitHub の README の License 節は `TODO` のまま（license-review.md 1 章） | 公開の直前に、上流の HF・GitHub の表記をもう一度見る。使った revision `5a9774bb…` をカードに書いた |
 | 1-2 | 上流の NOTICE・帰属 | 上流に NOTICE は無いので、§4(d) の引き継ぎは要らない。§4(a)・(b) のため、Apache 2.0 の全文（[hf/LICENSE-APACHE-2.0.txt](hf/LICENSE-APACHE-2.0.txt)）を同梱し、改変を [hf/NOTICE.md](hf/NOTICE.md) とカードの冒頭に書いた | — |
-| 1-3 | このモデルのライセンス | **利用者が決めた: 非商用に限る。** `license: other`、`license_name: hojo-tts-light-v2-ja-nc`、`license_link: LICENSE.md`。学習した重みは CC BY-NC 4.0 に準じた非商用＋上流の禁止事項＋学習データの話者を特定しない。上流から変えない VAE・話者エンコーダーは Apache 2.0。コードは Apache 2.0（license-review.md 12 章）。本文は [hf/LICENSE.md](hf/LICENSE.md)（日英） | — |
+| 1-3 | このモデルのライセンス | **2026-12-19 に変更: Apache License 2.0（商用利用可）・gate なし**（末尾の追記）。当初は非商用の独自の条件（`LICENSE.md`、削除済み）で公開した | — |
 | 1-4 | 上流の学習データの条件 | 上流は Emilia（CC BY-NC）で学習しながら重みを Apache 2.0 としている。一次的には上流の責任で、こちらは上流の表記に従う。非商用で出すので、実害は小さい（license-review.md 1.3 節・12.3 節） | — |
 
 ## 2. 学習データの条件
@@ -100,3 +100,8 @@
 - 2026-12-19: `ayousanz/Hojo-TTS-Light-V2-ja` に NJ4（`nj4_stop_step15000`、学習 commit 4e197f7）を上げた。33 ファイル、約 2.4 GB。private で上げて HF の中身を staging と照合（一覧・大きさ・LFS の sha256 が一致）し、gated（auto）を有効にしてから public にした。
 - 未決のまま残した項目: gol の出どころの記録（2-1）、gol の成人向け発話の扱い（2-2。カードには「含まれうる」と記載）。
 - 2026-12-19: 利用者の指示で、モデルカードを簡潔にした（概要・使い方・推奨設定・評価・学習データ・制限・禁止事項）。詳しい評価は EXP-014 へのリンクにした。
+
+## 追記（ライセンスの変更）
+
+- 2026-12-19: 利用者の判断で、gol と MoeSpeech の扱い（license-review.md 2・3 章）は問題ないとし、**モデル全体を Apache License 2.0（商用利用可）にし、gate も外した**。`LICENSE.md`（非商用の条件）は消した。カードの「利用上の注意」は、法的な拘束力の無いお願い。
+- 残るリスク: 上流の README のライセンス節が未確定（TODO）であること、上流の学習データに非商用の Emilia が含まれること（license-review.md 1 章）。

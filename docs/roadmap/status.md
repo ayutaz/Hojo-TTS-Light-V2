@@ -3,7 +3,7 @@
 ## いまの段階
 
 **2026-12-19: JSUT を除いて学び直した NJ4 を HF に公開した（EXP-014）。**
-- 公開先: [ayousanz/Hojo-TTS-Light-V2-ja](https://huggingface.co/ayousanz/Hojo-TTS-Light-V2-ja)。public、gated（自動承認）、非商用のライセンス。カードの確定版は deployment/hf/README.md。コードは GitHub の fork（dev/japanese-adaptation）に push した。
+- 公開先: [ayousanz/Hojo-TTS-Light-V2-ja](https://huggingface.co/ayousanz/Hojo-TTS-Light-V2-ja)。public。2026-12-19 に利用者の判断で Apache License 2.0（商用利用可）・gate なしに変えた（当初は gated・非商用）。カードの確定版は deployment/hf/README.md。コードは GitHub の fork（dev/japanese-adaptation）に push した。
 - NJ4: 日本語の読み CER 4.8%（40 字分割）、未学習話者（Common Voice ja test）5.2%・SIM 0.914、英 WER 2.1〜2.8%・中 CER 5.4〜5.8%（`auto`）。日本語と英語は J4 と同じ水準、中国語だけ J4（0.9〜1.7%）より悪い。
 - **FLEURS ja が J3 以降の学習データに入っていた**（`data/j3` の統合で test の固定を落とした）。EXP-010〜013 の FLEURS の値は未学習話者の値ではない。未学習話者の評価は Common Voice ja の split test（`zeroshot_cv`）に替えた。
 - 台 66544869 は削除した。結果は Mac の `~/hojo-vast-runs/nj/`。
@@ -58,7 +58,7 @@
 | J4 無音を足さずに止める（EXP-011） | 日本語の読み CER 4.0%・止まらない失敗 2.5%。英 WER 約 20%・中 CER 17%（同じ言語の参照） | experiments/EXP-011-j4-stop.md |
 | J5 静かなフレームを 2 つ足す（EXP-012） | 採らない。英 WER 15% に良くなったが、中 CER 23%・日本語の長文で止まらない失敗が戻った。`stop_threshold` 0.8 は未学習話者で逆効果と分かった | experiments/EXP-012-j5-floor.md |
 | 推論側の止め方（EXP-013） | 英中は句と単語の切れ目で短く分けると、公開重みにほぼ並ぶ（英 0.9〜2.4%、中 0.9〜1.7%）。`chunk_max_chars: auto` を推奨。無音による打ち切りは効かない | experiments/EXP-013-inference-stop.md |
-| JSUT を除いた学び直しと公開（EXP-014） | NJ4 を HF（ayousanz/Hojo-TTS-Light-V2-ja、public＋gated、非商用）に公開。日本語・英語は J4 と同じ水準、中国語は悪い。FLEURS が J3 以降の学習に入っていたと分かった | experiments/EXP-014-nj-no-jsut.md |
+| JSUT を除いた学び直しと公開（EXP-014） | NJ4 を HF（ayousanz/Hojo-TTS-Light-V2-ja、public、Apache 2.0）に公開。日本語・英語は J4 と同じ水準、中国語は悪い。FLEURS が J3 以降の学習に入っていたと分かった | experiments/EXP-014-nj-no-jsut.md |
 | 実装 | uv・CI、Vast.ai CLI、Mecari 前処理と一括解析、tokenizer 拡張、学習ループ、HF・ONNX への書き戻し、データ取得と前処理、評価 | architecture/、training/、datasets/、evaluation/、deployment/ |
 
 ## 次に行うこと

@@ -13,7 +13,7 @@
   --export ~/hojo-vast-runs/<run>/export/nj4_stop_step15000 \
   --out <staging ディレクトリ> \
   --card docs/deployment/hf/README.md \
-  --extra docs/deployment/hf/LICENSE.md \
+  \
   --extra docs/deployment/hf/LICENSE-APACHE-2.0.txt \
   --extra docs/deployment/hf/NOTICE.md \
   --git-commit <学習に使った commit の sha> \

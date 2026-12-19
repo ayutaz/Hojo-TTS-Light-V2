@@ -148,7 +148,12 @@ TODO
 Special thanks to all authors of the works mentioned above.
 
 ## License
-TODO
+This repository is released under the [Apache License 2.0](LICENSE).
+
+- The upstream code and the published weights ([HojoAI/Hojo-TTS-Light-V2](https://huggingface.co/HojoAI/Hojo-TTS-Light-V2)) are distributed by HojoAI under the Apache License 2.0 (the `LICENSE` file of the upstream repository and the `license: apache-2.0` tag of the model card). The License section of the upstream README was still `TODO` when this fork was made (2026-12-19).
+- The Japanese adaptation in this fork (`hojo_jp/`, `configs/`, `scripts/`, `tools/`, `tests/`, `docs/`) and the Japanese model [ayousanz/Hojo-TTS-Light-V2-ja](https://huggingface.co/ayousanz/Hojo-TTS-Light-V2-ja) are also released under the Apache License 2.0. Attribution for the training data is in the model's `NOTICE.md`.
+
+（日本語）このリポジトリは Apache License 2.0 です。上流のコードと公開重みは、上流の `LICENSE` と HF のカードで Apache License 2.0 とされています（上流の README のライセンス節は、2026-12-19 の時点で `TODO` のまま）。この fork で足した日本語化のコードと、日本語モデル ayousanz/Hojo-TTS-Light-V2-ja も Apache License 2.0 です。
 
 ## Prohibited use
 Use of our model must comply with all applicable laws and regulations and must not result in, involve, or facilitate any illegal, harmful, deceptive, fraudulent, or unauthorized activity. Prohibited uses include, without limitation, voice impersonation or cloning without explicit and lawful consent; misinformation, disinformation, or deception (including fake news, fraudulent calls, or presenting generated content as genuine recordings of real people or events); and the generation of unlawful, harmful, libelous, abusive, harassing, discriminatory, hateful, or privacy-invasive content. We disclaim all liability for any non-compliant use.

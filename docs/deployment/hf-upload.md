@@ -26,7 +26,7 @@
 | `--export` | 書き出しのディレクトリ。読むだけで、書き換えない |
 | `--out` | staging。無いか空であること（上書きしない）。`--export` の中には置けない |
 | `--card` | `README.md` にする md。書き出しの `README.md`（上流のカードのコピー）は使わない。公開するカードは `docs/deployment/hf/README.md` |
-| `--extra` | staging の直下に同じ名前で置くファイル。複数回指定できる。拡張子は `.md`・`.txt` だけ（`EXTRA_ALLOWED_EXTS`）。書き出しから来る名前（`README.md`・`config.json` など）と隠しファイルは使えない。同じ名前を 2 回渡すとエラー。書き出しに同名のファイルがあれば、そちらは上げずに `--extra` を置く（報告の `excluded` に `replaced_by_extra`）。`docs/deployment/（公開時に削除。数値はカードと EXP-014） は渡さない |
+| `--extra` | staging の直下に同じ名前で置くファイル。複数回指定できる。拡張子は `.md`・`.txt` だけ（`EXTRA_ALLOWED_EXTS`）。書き出しから来る名前（`README.md`・`config.json` など）と隠しファイルは使えない。同じ名前を 2 回渡すとエラー。書き出しに同名のファイルがあれば、そちらは上げずに `--extra` を置く（報告の `excluded` に `replaced_by_extra`）。作業用のメモ（HF に置かないもの）は渡さない |
 | `--git-commit` | `hojo_jp_export.json` の `training.git_commit` が `null` のときに入れる sha。すでに値があれば書き換えない（違えば警告） |
 | `--drop` | 上げない相対パス。ファイルかディレクトリ。複数回指定できる。当たるファイルが無いとエラー（打ち間違いを防ぐ） |
 | `--copy` | ハードリンクでなくコピーする（ディスクを書き出しと同じだけ使う） |
